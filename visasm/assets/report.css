@@ -265,6 +265,7 @@ main { flex: 1; display: flex; min-height: 0; min-width: 0; }
   text-align: left;
   font: 12px var(--mono);
 }
+.funcs tr.no-source .fname button { color: var(--muted); }
 .funcs .empty { padding: 20px 16px; }
 
 /* Workspace chrome */

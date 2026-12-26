@@ -100,6 +100,29 @@
   }
   // ------------------------------------------------------------- sidebar
   const flowOrder = FUNCS.slice().sort((a, b) => b.flow - a.flow);
+  const DEBUG_LOCATION_RE = /^(.+?):(0|[1-9]\d*)(?::(\d+))?$/;
+
+  function hasSourceCode(fn) {
+    const sourceFiles = DATA.source_files || {};
+    return (fn.blocks || []).some((block) =>
+      (block.insts || []).some((inst) => {
+        if (inst.data) return false;
+        const match = DEBUG_LOCATION_RE.exec(inst.debug || "");
+        if (!match) return false;
+        const file = DATA.instruction_files?.[inst.addr] ?? match[1];
+        return Object.prototype.hasOwnProperty.call(sourceFiles, file);
+      })
+    );
+  }
+
+  const sourceAvailability = new Map(FUNCS.map((fn) => [fn, hasSourceCode(fn)]));
+
+  function markOverviewSourceState(fragment) {
+    for (const row of fragment.querySelectorAll("tr[data-function]")) {
+      const fn = FUNCS[Number(row.dataset.function)];
+      row.classList.toggle("no-source", Boolean(fn) && !sourceAvailability.get(fn));
+    }
+  }
 
   function filtered(items) {
     if (!query) return items.slice();
@@ -244,6 +267,7 @@
       cell.textContent = items.length ? `${fmt(items.length - 1500)} more functions. Refine the filter to find them.` : "No matching functions";
       frag.appendChild(row);
     }
+    markOverviewSourceState(frag);
     body.appendChild(frag);
     updatePerciControls();
   }
