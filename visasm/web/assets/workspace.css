@@ -337,7 +337,7 @@ h2, p { margin: 0; }
 }
 .chip button { padding: 0 2px; border: 0; background: transparent; color: inherit; }
 .fields { display: flex; flex-direction: column; gap: 7px; }
-#analysis label, .options summary { color: #4a4a4a; font-size: 11px; font-weight: 600; }
+#analysis label { color: #4a4a4a; font-size: 11px; font-weight: 600; }
 .fields input:not([type="checkbox"]) {
   display: block;
   width: 100%;
@@ -356,32 +356,6 @@ h2, p { margin: 0; }
   box-shadow: 0 0 0 1px #007acc;
 }
 .fields input:disabled { opacity: .55; background: #ededed; }
-.options { padding-top: 6px; border-top: 1px solid #dedede; }
-.options summary {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  list-style: none;
-  user-select: none;
-}
-.options summary::-webkit-details-marker { display: none; }
-.options summary::before {
-  content: "›";
-  display: inline-block;
-  font-size: 15px;
-  line-height: 1;
-  transition: transform .12s ease;
-}
-.options[open] summary::before { transform: rotate(90deg); }
-.options .fields { margin-top: 7px; }
-.check-option { display: flex !important; align-items: center; gap: 6px; }
-.check-option input {
-  width: auto !important;
-  height: auto !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  accent-color: var(--accent);
-}
 .arguments-field {
   padding: 4px;
   margin: -4px;

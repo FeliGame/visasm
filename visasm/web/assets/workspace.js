@@ -10,7 +10,7 @@ const reportDate = new Intl.DateTimeFormat(undefined, {
   hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
 });
 const jobs = new Map();
-const runOutputs = new Map();
+let runOutput = "";
 const selected = new Map();
 const editorTabs = new Map();
 const tabOrder = [];
@@ -18,7 +18,6 @@ let activeTabId = null;
 let folder = ".", parent = null;
 let preview = null, previewRequest = 0, browseRequest = 0;
 const heatByFile = new Map();
-let outputMode = "profile";
 let sourceAvailable = true;
 let consoleView = "terminal";
 
@@ -230,8 +229,7 @@ function status(message, error = false) {
 }
 
 function showRunningJobs() {
-  const modes = [...jobs.keys()].map(modeLabel);
-  status(modes.length ? "Running " + modes.join(" and ") + "…" : "");
+  status(jobs.size ? "Running Profile…" : "");
 }
 
 function setFilesOpen(open) {
@@ -482,7 +480,7 @@ function activateTab(id) {
     if (tab.kind === "report") tab.frame.hidden = tab.id !== activeTabId;
   }
   if (next?.kind === "source") renderSourceContent(next);
-  if (!next) byId("empty-title").textContent = "Open a file or run Profile / Trace";
+  if (!next) byId("empty-title").textContent = "Open a file or run Profile";
   renderEditorTabs();
   updateEditorChrome(next);
   highlightFiles();
@@ -521,7 +519,7 @@ function openReportTab(run, result) {
     kind: "report",
     title: run.title,
     tooltip: updated ? `${run.title} · ${reportDate.format(new Date(updated))}` : run.title,
-    report: { url, updatedAt: updated, mode: run.mode },
+    report: { url, updatedAt: updated },
     frame,
   };
   editorTabs.set(id, tab);
@@ -610,7 +608,7 @@ function highlightSourceHeatGroup(row) {
 }
 
 function updateRunButton(button, running) {
-  const label = running ? `Running ${modeLabel(button.value)}` : `Run ${modeLabel(button.value)}`;
+  const label = running ? "Running Profile" : "Run Profile";
   button.classList.toggle("running", running);
   button.setAttribute("aria-busy", String(running));
   button.setAttribute("aria-label", label);
@@ -692,8 +690,6 @@ function renderInputs() {
   const cxx = inputs.some((entry) => /\.(cc|cpp|cxx|c\+\+|C)$/.test(entry.name));
   byId("compiler").placeholder = cxx ? "clang++" : "clang";
   const primary = inputs.find((entry) => entry.kind !== "header");
-  const firstPath = primary?.path ?? "";
-  byId("working-directory").placeholder = firstPath.split("/").slice(0, -1).join("/") || ".";
   byId("input-empty").hidden = Boolean(primary);
   for (const button of runButtons) {
     const running = jobs.has(button.value);
@@ -729,14 +725,9 @@ function toggleInput(entry) {
   }
 }
 
-function modeLabel(mode) {
-  return mode === "profile" ? "Profile" : "Trace";
-}
-
-function showRunOutput(mode) {
-  outputMode = mode;
+function showRunOutput() {
   const output = byId("run-output");
-  output.textContent = runOutputs.get(mode) ?? "";
+  output.textContent = runOutput;
   output.scrollTop = output.scrollHeight;
 }
 
@@ -769,28 +760,26 @@ async function monitorRun(run) {
     run.offset = result.offset;
     const output = byId("run-output");
     if (result.output) {
-      runOutputs.set(run.mode, runOutputs.get(run.mode) + result.output);
-      if (run.mode === outputMode) {
-        output.append(document.createTextNode(result.output));
-        output.scrollTop = output.scrollHeight;
-      }
+      runOutput += result.output;
+      output.append(document.createTextNode(result.output));
+      output.scrollTop = output.scrollHeight;
     }
     if (result.state === "running" || result.output) {
       setTimeout(() => monitorRun(run), 150);
       return;
     }
-    jobs.delete(run.mode);
+    jobs.delete("profile");
     if (result.state === "complete") {
       const tab = openReportTab(run, result);
-      if (run.mode === "profile") loadProfileHeat(run.id, result.updated_at);
+      loadProfileHeat(run.id, result.updated_at);
       if (activeTabId === run.startedAtTab) activateTab(tab.id);
       else renderEditorTabs();
       if (!byId("job-status").classList.contains("error")) showRunningJobs();
     } else {
-      status(modeLabel(run.mode) + (result.state === "cancelled" ? " stopped" : " failed"), result.state === "failed");
+      status("Profile" + (result.state === "cancelled" ? " stopped" : " failed"), result.state === "failed");
     }
   } catch (error) {
-    jobs.delete(run.mode);
+    jobs.delete("profile");
     status(error.message, true);
   }
   syncSourceTabStatuses(false);
@@ -799,37 +788,34 @@ async function monitorRun(run) {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const mode = event.submitter?.value ?? "profile";
-  if (jobs.has(mode) || ![...selected.values()].some((entry) => entry.kind !== "header")) return;
+  if (jobs.has("profile") || ![...selected.values()].some((entry) => entry.kind !== "header")) return;
   const options = Object.fromEntries(new FormData(form));
-  if (!options.cwd.trim()) delete options.cwd;
   const inputs = [...selected.values()];
   const sourceNames = inputs.filter((entry) => entry.kind === "source").map((entry) => entry.name);
   const titleNames = sourceNames.length ? sourceNames : inputs.map((entry) => entry.name);
   const run = {
-    mode,
     id: null,
     offset: 0,
-    title: `${modeLabel(mode)} (${titleNames.join(" & ")})`,
+    title: `Profile (${titleNames.join(" & ")})`,
     startedAtTab: activeTabId,
     sourcePaths: inputs.filter(isTextSource).map((entry) => entry.path),
   };
-  jobs.set(mode, run);
+  jobs.set("profile", run);
   syncSourceTabStatuses(false);
   renderInputs();
   showRunningJobs();
-  runOutputs.set(mode, "");
-  showRunOutput(mode);
+  runOutput = "";
+  showRunOutput();
   setConsole(true, "output");
   try {
     const result = await request("api/jobs", {
-      ...options, mode, inputs: [...selected.keys()], "no-source": options["no-source"] === "on",
+      ...options, mode: "profile", inputs: [...selected.keys()],
     });
     run.id = result.id;
     renderInputs();
     monitorRun(run);
   } catch (error) {
-    jobs.delete(mode);
+    jobs.delete("profile");
     status(error.message, true);
     syncSourceTabStatuses(false);
     renderInputs();
@@ -1026,6 +1012,6 @@ browse();
 request("api/config").then((config) => {
   for (const [name, value] of Object.entries(config)) {
     const input = form.elements.namedItem(name);
-    if (!input.value) input.value = value;
+    if (input && !input.value) input.value = value;
   }
 }).catch((error) => status(error.message, true));

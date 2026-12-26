@@ -6,6 +6,12 @@
 
   const FUNCS = DATA.functions;
   const functionIndices = new Map(FUNCS.map((fn, index) => [fn, index]));
+  const functionLookup = new Map();
+  FUNCS.forEach((fn, index) => {
+    for (const key of [fn.raw_name, fn.display, fn.name]) {
+      if (key && !functionLookup.has(key)) functionLookup.set(key, index);
+    }
+  });
   let cfgCountMax = 1;
   for (const fn of FUNCS) {
     cfgCountMax = Math.max(cfgCountMax, fn.exec_count ?? 0);
@@ -14,8 +20,7 @@
     }
   }
   const cfgCountLog = Math.log1p(cfgCountMax);
-  const timeline = DATA.timeline;
-  const sourceHeatEnabled = !timeline && Boolean(DATA.profile);
+  const sourceHeatEnabled = Boolean(DATA.profile);
   const SOURCE_HEAT_ALPHA = 0.62;
 
   let query = "";
@@ -23,11 +28,13 @@
   let sortDir = -1;
   let current = -1;
   let selected = null;
-  let sourceOpen = false;
+  let sourceOpen = true;
+  let blockSort = "layout";
   let activeView = "overview";
   let parentView = "overview";
   let parentFunction = -1;
-  let timelineOpen = false;
+  let applyingHash = false;
+  let hashReady = false;
   const functionsOpen = { callgraph: true, function: true };
   const inspectorOpen = { callgraph: true, function: true };
   const compactPanels = { callgraph: null, function: null };
@@ -46,7 +53,7 @@
     return n.toLocaleString();
   };
   const formatRuntime = (ns) => {
-    if (!(ns >= 0)) return "\u2014";
+    if (typeof ns !== "number" || !(ns >= 0)) return "\u2014";
     if (ns >= 1e9) return (ns / 1e9).toFixed(3) + " s";
     if (ns >= 1e6) return (ns / 1e6).toFixed(3) + " ms";
     if (ns >= 1e3) return (ns / 1e3).toFixed(3) + " \u00b5s";
@@ -97,7 +104,13 @@
   function renderMeta() {
     const s = DATA.summary;
     $("#report-name").textContent = DATA.title;
-    $("#report-name").title = DATA.binary;
+    $("#report-name").title = [DATA.title, DATA.binary].filter(Boolean).join("\n");
+    const runtime = formatRuntime(DATA.run_duration_ns);
+    const generated = DATA.generated || "\u2014";
+    $("#report-meta").innerHTML =
+      `<span>Run time <strong>${esc(runtime)}</strong></span>` +
+      `<span>Generated <strong>${esc(generated)}</strong></span>`;
+    $("#report-meta").title = DATA.binary || "";
     document.title += ` · ${DATA.title}`;
     $("#summary").innerHTML = [
       ["Functions", fmt(s.functions)],
@@ -105,7 +118,6 @@
     ]
       .map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`)
       .join("");
-    if (timeline) renderTraceMeta();
   }
 
   function renderList() {
@@ -133,6 +145,28 @@
     }
     box.appendChild(frag);
     highlightList();
+  }
+
+  function renderGlobalSearchResults(forceOpen = false) {
+    const input = $("#global-search");
+    const box = $("#global-search-results");
+    const open = forceOpen || document.activeElement === input;
+    if (!open || !query) {
+      box.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      return;
+    }
+    const items = filtered(flowOrder).slice(0, 10);
+    box.innerHTML = items.length
+      ? items.map((fn) => {
+          const index = functionIndices.get(fn);
+          return `<button type="button" class="search-result" role="option" data-function="${index}">` +
+            `<span class="name">${esc(fn.display)}</span>` +
+            `<span class="cnt" title="Block exec sum">${fmt(fn.flow)}</span></button>`;
+        }).join("")
+      : '<p class="empty">No matching functions</p>';
+    box.hidden = false;
+    input.setAttribute("aria-expanded", "true");
   }
 
   function highlightList() {
@@ -280,23 +314,19 @@
   let cfgEdges = [];
 
   function paintCfg() {
-    const activity = timelineOpen ? timelineActivity : null;
-    const hotLog = activity?.hotLog ?? cfgCountLog;
     for (const { block, rect, label } of cfgNodes) {
-      const count = activity ? activity.blockCount(block) : block.count;
-      rect.setAttribute("fill", heat(count ? Math.log1p(count) / hotLog : 0));
+      const count = block.count;
+      rect.setAttribute("fill", heat(count ? Math.log1p(count) / cfgCountLog : 0));
       label.textContent = fmt(count);
     }
     for (const { successor, path, label } of cfgEdges) {
-      const count = activity ? activity.edgeCounts.get(successor) || 0 : successor.count ?? successor.inferred;
-      const heatLevel = count ? Math.log1p(count) / hotLog : 0;
-      const visited = activity && count > 0;
-      const hot = !activity && heatLevel > 0.45;
+      const count = successor.count ?? successor.inferred;
+      const heatLevel = count ? Math.log1p(count) / cfgCountLog : 0;
+      const hot = heatLevel > 0.45;
       path.classList.toggle("hot", hot);
-      path.setAttribute("marker-end", visited ? "url(#arrow-trace)" : hot ? "url(#arrow-hot)" : "url(#arrow)");
+      path.setAttribute("marker-end", hot ? "url(#arrow-hot)" : "url(#arrow)");
       path.setAttribute("stroke-width", (1.1 + 3.4 * heatLevel).toFixed(2));
-      path.setAttribute("opacity", visited ? "1" : (0.55 + 0.45 * heatLevel).toFixed(2));
-      path.style.stroke = visited ? heat(heatLevel) : "";
+      path.setAttribute("opacity", (0.55 + 0.45 * heatLevel).toFixed(2));
       label.textContent = count > 0 ? fmt(count) : "";
     }
   }
@@ -410,6 +440,7 @@
         e.stopPropagation();
         selectBlock(fn, B.name, true);
         revealInspector();
+        syncHash("replace");
       });
       nodeLayer.appendChild(node);
     });
@@ -459,11 +490,12 @@
             symbols.set(fn.raw_name, destination);
             symbols.set(fn.name, destination);
           }
-          const location = inst.debug?.match(/^(.+?):([1-9]\d*)(?::(\d+))?$/);
+          const location = inst.debug?.match(/^(.+?):(0|[1-9]\d*)(?::(\d+))?$/);
           if (!location) continue;
           const [, name, lineNumber, column] = location;
-          const file = DATA.instruction_files?.[inst.addr] ?? name;
           const line = Number(lineNumber);
+          if (!(line > 0)) continue;
+          const file = DATA.instruction_files?.[inst.addr] ?? name;
           destination.source = { file, line, column };
           sources.instructions.set(inst.addr, destination.source);
           if (!sources.files.has(file)) sources.files.set(file, line);
@@ -757,6 +789,7 @@
     const row = selectedAssemblyGroups.map((group) => group.querySelector(`[data-address="${address}"]`)).find(Boolean);
     highlightInstruction(row, showSource);
     row?.focus({ preventScroll: true });
+    syncHash("replace");
   }
 
   function renderAssembly() {
@@ -1175,6 +1208,7 @@
     highlightList();
     if (id === null) updatePanels();
     else revealInspector();
+    syncHash("replace");
   }
 
   function renderCallDetails() {
@@ -1217,69 +1251,108 @@
     return group("Callers", callers) + group("Callees", callees);
   }
 
+  function renderCallSummary(functionId) {
+    const callChip = (id, count) => {
+      const name = callNodes.get(id)?.display ?? id;
+      const label = esc(name);
+      return `<button type="button" class="call-chip call-link" data-id="${esc(id)}" title="${label} · ${fmt(count)} calls">` +
+        `${label}<span class="cnt">${fmt(count)}</span></button>`;
+    };
+    const group = (label, items) =>
+      `<span class="call-summary-group"><span class="call-summary-label">${label}</span>` +
+      (items.length ? items.join("") : '<span class="call-summary-empty">None</span>') +
+      "</span>";
+    const callers = CG.edges.filter((e) => e.target === functionId).map((e) => callChip(e.source, e.count));
+    const callees = CG.edges.filter((e) => e.source === functionId).map((e) => callChip(e.target, e.count));
+    return group("Callers", callers) + group("Callees", callees);
+  }
+
   // ---------------------------------------------------------- navigation
   function setView(next) {
     activeView = next;
     const inOverview = next === "overview";
     const inFunction = next === "function";
-    const section = timelineOpen ? "timeline" : inFunction ? parentView : next;
-    for (const name of ["overview", "callgraph", "timeline"]) {
+    const section = inFunction ? parentView : next;
+    for (const name of ["overview", "callgraph"]) {
       const button = $("#tab-" + name);
       if (!button) continue;
       if (section === name) button.setAttribute("aria-current", inFunction ? "true" : "page");
       else button.removeAttribute("aria-current");
     }
 
-    if (timeline) $("#timeline").hidden = !timelineOpen;
-    $("#view-overview").hidden = !inOverview || timelineOpen;
+    $("#view-overview").hidden = !inOverview;
     $("#graph-workspace").hidden = inOverview;
-    $("#cg-toolbar").hidden = $("#view-callgraph").hidden = $("#cg-detail").hidden = inFunction;
+    $("#cg-toolbar").hidden = activeView !== "callgraph";
+    $("#view-callgraph").hidden = $("#cg-detail").hidden = activeView !== "callgraph";
     $("#func-head").hidden = $("#view-function").hidden = $("#cfg-detail").hidden = !inFunction;
-    $("#call-functions").hidden = inFunction;
+    $("#funclist").hidden = inFunction;
     $("#function-overview").hidden = !inFunction;
     $("#stage").dataset.view = next;
-    $("#function-panel-title").textContent = inFunction ? "Function overview" : "Functions";
+    $("#function-panel-title").textContent = inFunction ? "Basic blocks" : "Functions";
     $("#inspector-title").textContent = inFunction ? "Assembly" : "Calls";
     updatePanels();
   }
 
   function showSection(next) {
-    if (activeView === next && !timelineOpen) return;
-    timelineOpen = false;
-    if (timeline) stopPlayback();
+    if (activeView === next) return;
     setView(next);
     if (next === "callgraph") {
       if (!cgGeom) renderCallGraph();
       else renderList();
     }
+    syncHash("push");
   }
 
-  function renderFunctionOverview(fn) {
+  function renderFunctionStats(fn) {
     const stats = [
       ["Address", hex(fn.address)],
       ["Size", fmt(fn.size) + " B"],
-      ["Basic blocks", fmt(fn.bb_count)],
+      ["BBs", fmt(fn.bb_count)],
       ["Entries", fmt(fn.exec_count)],
       ["Block exec sum", fmt(fn.flow)],
     ];
-    $("#func-stats").innerHTML = stats.map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join("");
+    $("#func-stats").innerHTML = stats
+      .map(([label, value]) => `<div class="func-fact"><dt>${label}</dt><dd>${value}</dd></div>`)
+      .join("");
     $("#func-warning").hidden = !fn.unknown_cf;
-    $("#function-calls").innerHTML = renderCallGroups(fn.raw_name, true);
-    $("#blocklist").innerHTML = fn.blocks.map((block) =>
-      `<button type="button" class="funcrow" data-name="${esc(block.name)}" title="${hex(block.addr)}${block.entry ? " · Entry" : ""}">` +
-      `<span class="name">${esc(block.name)}</span><span class="cnt">${fmt(block.count)}</span></button>`
-    ).join("") || '<p class="empty">No basic blocks</p>';
-    $("#function-overview").scrollTop = 0;
+    $("#function-calls").innerHTML = renderCallSummary(fn.raw_name);
   }
 
-  function showFunction(i) {
+  function renderBlockList(fn) {
+    const entries = fn.blocks.map((block, index) => ({ block, index }));
+    if (blockSort === "hot") {
+      entries.sort((a, b) =>
+        (b.block.count ?? -1) - (a.block.count ?? -1) ||
+        a.index - b.index
+      );
+    }
+    $("#block-count").textContent = `${fn.blocks.length} ${fn.blocks.length === 1 ? "block" : "blocks"}`;
+    $("#sort-blocks-layout").setAttribute("aria-pressed", String(blockSort === "layout"));
+    $("#sort-blocks-heat").setAttribute("aria-pressed", String(blockSort === "hot"));
+    $("#blocklist").innerHTML = entries.map(({ block }) =>
+      `<button type="button" class="funcrow${block.name === selected ? " selected" : ""}" ` +
+      `data-name="${esc(block.name)}" aria-pressed="${String(block.name === selected)}" ` +
+      `title="${hex(block.addr)}${block.entry ? " · Entry" : ""}">` +
+      `<span class="name">${esc(block.name)}</span><span class="cnt">${fmt(block.count)}</span></button>`
+    ).join("") || '<p class="empty">No basic blocks</p>';
+  }
+
+  function renderFunctionOverview(fn) {
+    renderFunctionStats(fn);
+    renderBlockList(fn);
+    $("#function-overview").scrollTop = 0;
+    $("#blocklist").scrollTop = 0;
+  }
+
+  function showFunction(i, options = {}) {
     if (i < 0 || i >= FUNCS.length) return;
+    const previous = current;
     const entering = activeView !== "function";
     if (entering) {
-      parentView = activeView;
+      parentView = options.parentView ?? activeView;
       parentFunction = i;
+      compactPanels.function = null;
     }
-    if (entering) compactPanels.function = null;
     setView("function");
 
     if (current !== i) {
@@ -1298,23 +1371,23 @@
       if (!assemblyBlocks) renderAssembly();
       renderCfg(fn);
       if (selected !== null) selectBlock(fn, selected, true);
+    } else {
+      renderBlockList(FUNCS[i]);
     }
 
     paintCfg();
-    $("#back-label").textContent = timelineOpen || parentView === "overview" ? "Overview" : "Call graph";
+    $("#back-label").textContent = parentView === "overview" ? "Overview" : "Call graph";
     updateSourcePanel();
+    syncHash(entering || previous !== i ? "push" : "replace");
     if (entering) $("#func-name").focus({ preventScroll: true });
   }
 
-/*__VISASM_TRACE_JS__*/
-
   // -------------------------------------------------------------- panels
-  const stage = $("#stage");
+  const graphHost = $("#graph-host");
   const panels = {
     functions: { container: $("#function-panel"), body: $("#function-panel-body"), button: $("#toggle-functions") },
     inspector: { container: $("#inspector"), body: $("#inspector-body"), button: $("#toggle-inspector") },
   };
-  const rightPanels = $("#right-panels");
 
   function setPanel({ container, body, button }, open, name) {
     if (!open && body.contains(document.activeElement)) button.focus({ preventScroll: true });
@@ -1331,12 +1404,13 @@
 
   function updateSourcePanel() {
     const wasVisible = !sourcePanel.container.hidden && !sourcePanel.body.hidden;
-    sourcePanel.container.hidden = activeView !== "function" || selected === null || panels.inspector.body.hidden;
+    const shouldShow = activeView === "function";
+    sourcePanel.container.hidden = !shouldShow;
     if (sourcePanel.container.hidden && sourcePanel.container.contains(document.activeElement)) {
       panels.inspector.button.focus({ preventScroll: true });
     }
     setPanel(sourcePanel, sourceOpen, "Source");
-    if (!wasVisible) renderSource(true);
+    if (shouldShow && !wasVisible && sourceOpen) renderSource(true);
   }
 
   function updatePanels() {
@@ -1347,7 +1421,6 @@
     const openingAssembly = activeView === "function" && rightOpen && panels.inspector.body.hidden;
     setPanel(panels.functions, leftOpen, $("#function-panel-title").textContent);
     setPanel(panels.inspector, rightOpen, $("#inspector-title").textContent);
-    rightPanels.classList.toggle("collapsed", !rightOpen);
     updateSourcePanel();
     if (openingAssembly) scrollAssemblyTo(assemblyRow ?? selectedAssemblyGroups[0]?.firstElementChild);
     updateGraphViewport();
@@ -1371,24 +1444,22 @@
   sourcePanel.button.addEventListener("click", () => {
     sourceOpen = !sourceOpen;
     updateSourcePanel();
+    syncHash("replace");
   });
   compact.addEventListener("change", updatePanels);
 
   // -------------------------------------------------------- canvas input
   function graphViewport() {
-    const w = stage.clientWidth;
-    const h = stage.clientHeight;
-    const inset = (panel) => panel.offsetWidth + 2 * panel.offsetTop;
-    const left = compact.matches ? 0 : inset(panels.functions.container);
-    const right = compact.matches ? 0 : inset(rightPanels);
-    return { x: left, w: Math.max(1, w - left - right), h };
+    return {
+      x: 0,
+      w: Math.max(1, graphHost.clientWidth),
+      h: Math.max(1, graphHost.clientHeight),
+    };
   }
 
   function updateGraphViewport() {
     const graph = graphs[activeView];
     if (!graph) return;
-    const { x, w } = graphViewport();
-    stage.style.setProperty("--graph-center", (x + w / 2) + "px");
     if (graph.view?.fitted) fitGraph(graph);
   }
 
@@ -1465,26 +1536,207 @@
     });
   }
 
-  new ResizeObserver(updateGraphViewport).observe(stage);
+  new ResizeObserver(updateGraphViewport).observe(graphHost);
+
+  // ----------------------------------------------------------- URL state
+  let lastAppliedHash = null;
+
+  function activeSourceLine() {
+    if (
+      !instructionIndex ||
+      current < 0 ||
+      sourceView.activeInstruction === null ||
+      sourceView.activeInstruction === undefined
+    ) return null;
+    const location = instructionIndex.functionSources[current]?.instructions.get(sourceView.activeInstruction);
+    return location && location.file === sourceView.file ? location.line : null;
+  }
+
+  function stateHash() {
+    if (activeView === "overview" || (activeView === "function" && current < 0)) return "";
+    const params = new URLSearchParams();
+    params.set("view", activeView);
+    if (activeView === "callgraph") {
+      if (cgSelected) params.set("focus", cgSelected);
+      return "#" + params.toString();
+    }
+
+    const fn = FUNCS[current];
+    params.set("function", fn.raw_name);
+    if (selected) params.set("block", selected);
+    if (sourceView.file) params.set("file", sourceView.file);
+    const line = activeSourceLine();
+    if (line) params.set("line", String(line));
+    if (!sourceOpen) params.set("source", "0");
+    if (blockSort === "hot") params.set("sort", "hot");
+    if (parentView === "callgraph") params.set("parent", "callgraph");
+    return "#" + params.toString();
+  }
+
+  function syncHash(mode = "replace") {
+    if (!hashReady || applyingHash) return;
+    const next = stateHash();
+    const currentHash = location.hash || "";
+    if (next === currentHash) {
+      lastAppliedHash = next;
+      return;
+    }
+    const target = next || location.href.split("#")[0];
+    try {
+      if (mode === "push") history.pushState(null, "", target);
+      else history.replaceState(null, "", target);
+      lastAppliedHash = next;
+    } catch {
+      location.hash = next ? next.slice(1) : "";
+      lastAppliedHash = next;
+    }
+  }
+
+  function applyHashState(raw = location.hash, initial = false) {
+    const normalized = raw || "";
+    if (!initial && normalized === lastAppliedHash) return;
+    lastAppliedHash = normalized;
+    const params = new URLSearchParams(normalized.replace(/^#/, ""));
+    const requestedView = params.get("view") || "overview";
+    applyingHash = true;
+    try {
+      if (requestedView === "callgraph") {
+        if (activeView !== "callgraph") setView("callgraph");
+        const focus = params.get("focus");
+        const validFocus = focus && callNodes.has(focus) ? focus : null;
+        if (validFocus && callNodes.get(validFocus).external) $("#cg-external").checked = true;
+        cgSelected = null;
+        if (!cgGeom) renderCallGraph();
+        else {
+          renderList();
+          renderCallDetails();
+        }
+        if (validFocus) selectCGNode(validFocus);
+        else updatePanels();
+        return;
+      }
+
+      if (requestedView === "function") {
+        const functionId = params.get("function");
+        const fnIndex = functionId ? functionLookup.get(functionId) : undefined;
+        if (fnIndex === undefined) {
+          if (activeView !== "overview") setView("overview");
+          return;
+        }
+
+        blockSort = params.get("sort") === "hot" ? "hot" : "layout";
+        sourceOpen = params.get("source") !== "0";
+        parentView = params.get("parent") === "callgraph" ? "callgraph" : "overview";
+        showFunction(fnIndex, { parentView });
+        parentFunction = fnIndex;
+
+        const fn = FUNCS[fnIndex];
+        const wantedBlock = params.get("block");
+        if (
+          wantedBlock &&
+          wantedBlock !== selected &&
+          fn.blocks.some((block) => block.name === wantedBlock)
+        ) {
+          selectBlock(fn, wantedBlock, true);
+        }
+
+        const file = params.get("file");
+        const fileAvailable = Boolean(
+          file && instructionIndex.functionSources[fnIndex]?.files.has(file)
+        );
+        if (fileAvailable) {
+          sourceView.file = file;
+        }
+
+        const line = Number(params.get("line"));
+        if (fileAvailable && line > 0) {
+          const targets = instructionIndex.sourceLines.get(file)?.get(line) ?? [];
+          let target = targets.find((item) => item.fnIndex === fnIndex && item.block.name === selected);
+          if (!target && !wantedBlock) {
+            target = targets.find((item) => item.fnIndex === fnIndex);
+          }
+          if (target) {
+            if (target.block.name !== selected) {
+              selectBlock(fn, target.block.name, true);
+            }
+            sourceView.file = file;
+            const row = selectedAssemblyGroups
+              .map((group) => group.querySelector(`[data-address="${target.address}"]`))
+              .find(Boolean);
+            highlightInstruction(row, sourceOpen);
+          }
+        }
+
+        updateSourcePanel();
+        if (sourceOpen) renderSource(true);
+        return;
+      }
+
+      if (activeView !== "overview") setView("overview");
+      if (cgSelected !== null) cgSelected = null;
+    } finally {
+      applyingHash = false;
+    }
+    if (!initial) syncHash("replace");
+  }
+
+  function onLocationHash() {
+    if (!hashReady) return;
+    applyHashState(location.hash);
+  }
+
+  window.addEventListener("popstate", onLocationHash);
+  window.addEventListener("hashchange", onLocationHash);
 
   // ------------------------------------------------------------- events
-  for (const id of ["search", "overview-search"]) {
-    $("#" + id).addEventListener("input", (e) => {
-      query = e.target.value.trim();
-      $(id === "search" ? "#overview-search" : "#search").value = e.target.value;
-      renderOverview();
-      if (activeView === "callgraph") renderList();
-    });
+  const globalSearch = $("#global-search");
+  const searchResults = $("#global-search-results");
+
+  function updateGlobalQuery(value, showResults) {
+    query = value.trim();
+    renderOverview();
+    if (activeView === "callgraph" && cgGeom) renderList();
+    renderGlobalSearchResults(showResults);
   }
+
+  function chooseSearchResult(row) {
+    const index = Number(row.dataset.function);
+    globalSearch.value = "";
+    updateGlobalQuery("", false);
+    if (Number.isInteger(index)) showFunction(index);
+  }
+
+  globalSearch.addEventListener("input", (e) => updateGlobalQuery(e.target.value, true));
+  globalSearch.addEventListener("focus", () => {
+    if (query) renderGlobalSearchResults(true);
+  });
+  globalSearch.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      globalSearch.value = "";
+      updateGlobalQuery("", false);
+      return;
+    }
+    if (e.key !== "Enter") return;
+    const first = searchResults.querySelector(".search-result");
+    if (!first) return;
+    e.preventDefault();
+    chooseSearchResult(first);
+  });
+  searchResults.addEventListener("click", (e) => {
+    const row = e.target.closest(".search-result");
+    if (row) chooseSearchResult(row);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest(".global-search")) {
+      searchResults.hidden = true;
+      globalSearch.setAttribute("aria-expanded", "false");
+    }
+  });
 
   $("#tab-overview").addEventListener("click", () => showSection("overview"));
   $("#tab-callgraph").addEventListener("click", () => showSection("callgraph"));
   $("#back-to-report").addEventListener("click", () => {
-    if (timelineOpen) {
-      showSection("overview");
-      $("#open-timeline").focus({ preventScroll: true });
-      return;
-    }
     showSection(parentView);
     const target = parentView === "overview"
       ? $(`tr[data-function="${parentFunction}"] button`)
@@ -1503,10 +1755,22 @@
     });
   });
 
+  function setBlockSort(next) {
+    if (blockSort === next) return;
+    blockSort = next;
+    if (activeView === "function" && current >= 0) renderBlockList(FUNCS[current]);
+    syncHash("replace");
+  }
+  $("#sort-blocks-layout").addEventListener("click", () => setBlockSort("layout"));
+  $("#sort-blocks-heat").addEventListener("click", () => setBlockSort("hot"));
+
   $("#zoom-in").addEventListener("click", () => zoomGraph(graphs[activeView], 1.2));
   $("#zoom-out").addEventListener("click", () => zoomGraph(graphs[activeView], 1 / 1.2));
   $("#zoom-fit").addEventListener("click", () => fitGraph(graphs[activeView]));
-  $("#cg-external").addEventListener("change", renderCallGraph);
+  $("#cg-external").addEventListener("change", () => {
+    renderCallGraph();
+    syncHash("replace");
+  });
   $("#cg-labels").addEventListener("change", (e) => {
     cgGeom.labelElems.forEach((el) => { el.style.display = e.target.checked ? "" : "none"; });
   });
@@ -1548,6 +1812,7 @@
     const link = e.target.closest(".chip");
     if (!link) return;
     selectBlock(FUNCS[current], link.dataset.jump, true);
+    syncHash("replace");
     $("#detail-head .bname").setAttribute("tabindex", "-1");
     $("#detail-head .bname").focus({ preventScroll: true });
   });
@@ -1557,6 +1822,7 @@
     if (!block) return;
     selectBlock(FUNCS[current], block.dataset.name, true);
     if (compact.matches) revealInspector();
+    syncHash("replace");
   });
 
   $("#asm").addEventListener("click", (e) => {
@@ -1575,11 +1841,13 @@
       selectBlock(FUNCS[current], block, false);
     }
     highlightInstruction(e.target.closest(".asm-instruction"), true);
+    syncHash("replace");
   });
 
   $("#source-file").addEventListener("change", (e) => {
     sourceView.file = e.target.value;
     renderSource(true);
+    syncHash("replace");
   });
 
   $("#source-scroll").addEventListener("click", (e) => {
@@ -1603,12 +1871,14 @@
   });
 
   window.addEventListener("keydown", (e) => {
-    if (timelineOpen || activeView !== "function" || e.target.closest("input, .asm, .source-body")) return;
+    if (activeView !== "function" || e.target.closest("input, .asm, .source-body")) return;
     if (e.key === "ArrowRight" && current + 1 < FUNCS.length) showFunction(current + 1);
     if (e.key === "ArrowLeft" && current > 0) showFunction(current - 1);
   });
 
   renderMeta();
   renderOverview();
-  if (timeline) configureTimeline();
+  applyHashState(location.hash, true);
+  hashReady = true;
+  syncHash("replace");
 })();

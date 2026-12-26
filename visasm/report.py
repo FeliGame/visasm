@@ -15,7 +15,6 @@ from .bolt import BoltError, _env, find_tool
 from .model import Function
 
 _ASSETS = Path(__file__).parent / "assets"
-_TRACE_ASSETS = Path(__file__).parent / "trace" / "assets"
 _ALIAS_RE = re.compile(r"\(\*\d+\)$")
 _SOURCE_RE = re.compile(r"(.+?):([1-9]\d*)(?::\d+)?$")
 _ASSEMBLY_ROW_RE = re.compile(r"^\s*([0-9a-fA-F]+):\s+(\S.*)$")
@@ -272,17 +271,8 @@ def render(payload: dict) -> str:
     html = _read_asset("report.html")
     css = _read_asset("report.css")
     script = _read_asset("report.js")
-    trace = payload.get("timeline") is not None
-    html = html.replace("__VISASM_REPORT_KIND__", "Trace" if trace else "Profile")
-
-    def trace_asset(name: str) -> str:
-        return (_TRACE_ASSETS / name).read_text(encoding="utf-8") if trace else ""
-
-    html = html.replace("<!--__VISASM_TRACE_NAV__-->", trace_asset("timeline-nav.html"))
-    html = html.replace("<!--__VISASM_TIMELINE__-->", trace_asset("timeline.html"))
-    html = html.replace("<!--__VISASM_TRACE_RUNTIME__-->", trace_asset("runtime.html"))
-    html = html.replace("/*__VISASM_CSS__*/", css + trace_asset("timeline.css"))
-    html = html.replace("/*__VISASM_JS__*/", script.replace("/*__VISASM_TRACE_JS__*/", trace_asset("timeline.js")))
+    html = html.replace("/*__VISASM_CSS__*/", css)
+    html = html.replace("/*__VISASM_JS__*/", script)
     html = html.replace("/*__VISASM_DATA__*/", data)
     return html
 

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "visasm"
 version = "0.1.0"
-description = "Machine basic block hotspot profiles and execution timelines"
+description = "Machine basic block hotspot profiles with BOLT"
 requires-python = ">=3.9"
 dependencies = []
 
@@ -17,7 +17,6 @@ include = ["visasm*"]
 
 [tool.setuptools.package-data]
 visasm = ["assets/*"]
-"visasm.trace" = ["qemu_plugin.c", "assets/*"]
 "visasm.web" = ["assets/*"]
 
 [tool.pytest.ini_options]

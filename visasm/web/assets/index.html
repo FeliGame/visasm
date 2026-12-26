@@ -23,12 +23,6 @@
           <span class="run-label">Run Profile</span>
         </button>
       </div>
-      <div class="run-actions" data-analysis="trace">
-        <button class="primary run-button" type="submit" form="analysis" value="trace" disabled>
-          <span class="run-spinner" aria-hidden="true"></span>
-          <span class="run-label">Run Trace</span>
-        </button>
-      </div>
     </div>
   </header>
 
@@ -85,17 +79,6 @@
               <input id="program-arguments" name="arguments" spellcheck="false">
             </label>
           </div>
-          <details class="options">
-            <summary>Other Options</summary>
-            <div class="fields">
-              <label>Working directory<input id="working-directory" name="cwd" placeholder="Input folder" spellcheck="false"></label>
-              <label>Function filter<input name="function" spellcheck="false"></label>
-              <label>LLVM binaries<input name="llvm-bin" placeholder="PATH or VISASM_BOLT_BIN" spellcheck="false"></label>
-              <label>QEMU executable<input name="qemu" placeholder="Auto-detect from ELF" spellcheck="false"></label>
-              <label>QEMU header directory<input name="qemu-include" placeholder="Directory with qemu-plugin.h" spellcheck="false"></label>
-              <label class="check-option"><input name="no-source" type="checkbox"> Skip DWARF source mapping</label>
-            </div>
-          </details>
         </form>
       </section>
     </aside>
@@ -111,7 +94,7 @@
           </div>
           <div class="empty-view" id="empty-view">
             <div class="empty-mark" aria-hidden="true">V</div>
-            <h2 id="empty-title">Open a file or run Profile / Trace</h2>
+            <h2 id="empty-title">Open a file or run Profile</h2>
           </div>
           <div class="source-view" id="source-view" hidden></div>
           <div class="report-views" id="report-views" hidden></div>

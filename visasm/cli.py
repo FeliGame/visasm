@@ -8,7 +8,6 @@ import sys
 from . import __version__
 from .bolt import BoltError
 from .profile.commands import cmd_instrument, cmd_profile, cmd_report, cmd_run
-from .trace.commands import cmd_trace
 from .web.server import cmd_serve
 
 
@@ -16,7 +15,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="visasm",
         description=(
-            "Visualize machine basic blocks with BOLT hotspot profiles or QEMU execution timelines."
+            "Visualize machine basic blocks with BOLT hotspot profiles."
         ),
     )
     p.add_argument("--version", action="version", version=f"visasm {__version__}")
@@ -27,7 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--llvm-bin", help="directory containing llvm-bolt/merge-fdata")
         sp.add_argument("-v", "--verbose", action="store_true")
 
-    web = sub.add_parser("serve", help="Open the local browser workspace for Profile and Trace")
+    web = sub.add_parser("serve", help="Open the local browser workspace for BOLT Profile")
     web.add_argument("root", nargs="?", default=".", help="starting directory shown in the file browser")
     web.add_argument("--port", type=int, default=8765, help="loopback port (default: 8765, use 0 for automatic)")
     web.set_defaults(func=cmd_serve)
@@ -49,24 +48,6 @@ def build_parser() -> argparse.ArgumentParser:
     pa.add_argument("--title", help="report title")
     common(pa)
     pa.set_defaults(func=cmd_profile)
-
-    pt = sub.add_parser(
-        "trace",
-        help="Build a BB execution timeline with QEMU",
-        description="Run an ELF executable twice under QEMU to measure wall time and record BB entry timestamps.",
-        epilog=program_args_help,
-    )
-    pt.add_argument("binary", help="original ELF executable")
-    pt.add_argument("--fdata", "--data", help="include BOLT hotspot counts from this file")
-    pt.add_argument("-o", "--output", help="HTML output (default: visasm-output/trace/<binary>/report.html)")
-    pt.add_argument("--json", help="also write the model and trace as JSON")
-    pt.add_argument("--function", "--func", dest="function_filter", help="trace functions whose BOLT names match this regex")
-    pt.add_argument("--no-source", action="store_true", help="skip DWARF source lines")
-    pt.add_argument("--qemu", help="plugin-enabled QEMU user-mode executable (default: qemu-<ELF architecture> on PATH)")
-    pt.add_argument("--qemu-include", help="directory containing the matching qemu-plugin.h")
-    pt.add_argument("--title", help="report title")
-    common(pt)
-    pt.set_defaults(func=cmd_trace)
 
     pi = sub.add_parser("instrument", help="BOLT hotspot workflow: insert counters")
     pi.add_argument("binary")

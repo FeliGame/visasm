@@ -109,9 +109,6 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             self.respond(workspace.preview(query.get("path", [""])[0]))
         elif route == "api/config":
             self.respond({
-                "qemu": os.environ.get("QEMU_BIN", ""),
-                "qemu-include": os.environ.get("QEMU_INCLUDE", ""),
-                "llvm-bin": os.environ.get("VISASM_BOLT_BIN", ""),
                 "compiler": os.environ.get("VISASM_CLANG", ""),
             })
         elif route == "api/terminal":

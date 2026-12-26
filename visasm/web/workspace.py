@@ -74,7 +74,7 @@ def _canonical_source_file(path: str, source_files: dict) -> str:
 def build_source_heat(report: Path) -> dict:
     """Extract profile heat per source file and line from an HTML report."""
     payload = _report_payload(report)
-    if payload.get("timeline") is not None or not payload.get("profile"):
+    if not payload.get("profile"):
         return {
             "files": {},
             "metrics": {},
@@ -313,9 +313,9 @@ class Workspace:
         }
 
     def start(self, options: dict) -> AnalysisJob:
-        mode = text_option(options, "mode")
-        if mode not in ("profile", "trace"):
-            raise ValueError("Select Profile or Trace")
+        mode = text_option(options, "mode", "profile") or "profile"
+        if mode != "profile":
+            raise ValueError("Only Profile analysis is supported")
         inputs = options.get("inputs")
         if not isinstance(inputs, list) or not inputs or not all(isinstance(item, str) for item in inputs):
             raise ValueError("Select a source file or an ELF executable")
@@ -329,23 +329,14 @@ class Workspace:
             raise ValueError("Select at least one source file or one ELF executable")
 
         primary = sources[0] if sources else files[0]
-        cwd = self.path(text_option(options, "cwd", str(primary.parent)))
+        cwd = primary.parent
         if not cwd.is_dir():
             raise ValueError("Working directory must be a directory")
         title = primary.stem if sources else primary.name
         args = shlex.split(text_option(options, "arguments"))
         cli = [
-            sys.executable, "-m", "visasm.cli", mode, "--title=" + title,
+            sys.executable, "-m", "visasm.cli", "profile", "--title=" + title,
         ]
-        option_names = ["llvm-bin", "function"]
-        if mode == "trace":
-            option_names += ["qemu", "qemu-include"]
-        for name in option_names:
-            value = text_option(options, name).strip()
-            if value:
-                cli.append(f"--{name}={value}")
-        if options.get("no-source") is True:
-            cli.append("--no-source")
 
         compiler = flags = None
         if kinds != ["elf"]:
@@ -364,8 +355,7 @@ class Workspace:
                 *compiler, *(str(path) for path in sources), *flags,
                 *("-I" + str(path) for path in header_dirs), "-o", str(binary),
             ])
-        if mode == "profile":
-            cli.extend(["--work-dir", str(job.directory / "profile")])
+        cli.extend(["--work-dir", str(job.directory / "profile")])
         commands.append([*cli, "--output", str(job.report), str(binary), "--", *args])
 
         with self.lock:

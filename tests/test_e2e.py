@@ -2,7 +2,6 @@
 
 import json
 import os
-import platform
 import shutil
 import subprocess
 from datetime import datetime, timezone
@@ -121,7 +120,6 @@ def test_profile_pipeline(demo, monkeypatch):
     assert '"blocks"' in html  # embedded model
     assert '"callgraph"' in html
     assert "tab-callgraph" in html
-    assert "timeline-density" not in html
 
 
 def test_report_requires_binary(tmp_path):
@@ -201,55 +199,3 @@ def test_assembly_includes_sections_outside_cfg_filter(demo):
     assert [fn["raw_name"] for fn in data["functions"]] == ["main"]
     assert "Disassembly of section .plt:" in data["assembly"]
     assert any(isinstance(row, str) and row.endswith(" <_start>:") for row in data["assembly"])
-
-
-def test_trace_pipeline(demo, monkeypatch):
-    machine = platform.machine()
-    qemu = os.environ.get("QEMU_BIN") or shutil.which(f"qemu-{machine}")
-    include = os.environ.get("QEMU_INCLUDE")
-    if not qemu or not include or "-plugin" not in subprocess.check_output([qemu, "-help"], text=True):
-        pytest.skip("plugin-enabled QEMU and QEMU_INCLUDE are required")
-
-    binary, tmp = demo
-    monkeypatch.chdir(tmp)
-    report = tmp / "visasm-output" / "trace" / binary.name / "report.html"
-    model = tmp / "trace.json"
-    iterations = 40_000
-    assert main([
-        "trace", str(binary), "--json", str(model),
-        "--qemu", qemu, "--qemu-include", include,
-        "--function", "main|classify", "--", str(iterations),
-    ]) == 0
-
-    data = json.loads(model.read_text())
-    trace = data["timeline"]
-    assert trace["baseline_ns"] > 0
-    assert trace["duration_ns"] > 0
-    assert len(trace["events"]) > 100_000
-    timestamps = [time for time, _, _ in trace["events"]]
-    assert timestamps == sorted(timestamps)
-    end = trace["thread_end_ns"][str(trace["main_thread"])]
-    assert 0 <= timestamps[0] <= timestamps[-1] < end < trace["duration_ns"]
-    visits = {}
-    for _, probe, thread in trace["events"]:
-        assert thread == trace["main_thread"]
-        fn, block = trace["blocks"][probe]
-        function = data["functions"][fn]
-        assert function["blocks"][block]["insts"]
-        name = function["raw_name"].split("/")[0]
-        assert name in ("main", "classify")
-        visits[(fn, block)] = visits.get((fn, block), 0) + 1
-    assert len({fn for fn, _ in visits}) == 2
-    assert max(visits.values()) > 1
-    classify_entries = sum(
-        count for (fn, block), count in visits.items()
-        if data["functions"][fn]["raw_name"].split("/")[0] == "classify"
-        and data["functions"][fn]["blocks"][block]["entry"]
-    )
-    assert classify_entries == (iterations + 6) // 7
-    html = report.read_text()
-    assert "timeline-density" in html and "Recorded BB entries" not in html
-    assert '<div class="brand">VISASM Trace</div>' in html
-    assert "Before instrumentation" in html and "With BB instrumentation" in html
-    assert "Runtime ratio" not in html
-    assert "Both runs use QEMU" not in html and "Click or drag the playhead" not in html
