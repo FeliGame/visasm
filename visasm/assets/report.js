@@ -45,6 +45,19 @@
     if (n >= 1e4) return (n / 1e3).toFixed(1) + "k";
     return n.toLocaleString();
   };
+  const formatRuntime = (ns) => {
+    if (!(ns >= 0)) return "\u2014";
+    if (ns >= 1e9) return (ns / 1e9).toFixed(3) + " s";
+    if (ns >= 1e6) return (ns / 1e6).toFixed(3) + " ms";
+    if (ns >= 1e3) return (ns / 1e3).toFixed(3) + " \u00b5s";
+    return Math.round(ns) + " ns";
+  };
+  const formatPercent = (fraction) => {
+    if (!(fraction >= 0)) return "\u2014";
+    const percent = fraction * 100;
+    if (percent > 0 && percent < 0.01) return "<0.01%";
+    return percent.toFixed(percent >= 10 ? 1 : 2) + "%";
+  };
   const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + "\u2026" : s);
   const esc = (s) =>
     String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -428,6 +441,8 @@
     const sourceLines = new Map();
     const functionSources = [];
     const lineCounts = FUNCS.map(() => new Map());
+    const lineWeights = FUNCS.map(() => new Map());
+    let totalDynamicInstructions = 0;
     const blocks = FUNCS.map((fn, fnIndex) => {
       const labels = new Map();
       const sources = { instructions: new Map(), files: new Map() };
@@ -436,6 +451,8 @@
         for (const inst of block.insts) {
           if (inst.data || isCFI(inst)) continue;
           const destination = { fnIndex, block, address: inst.addr, instruction: inst };
+          const hasCount = block.count !== null && block.count !== undefined;
+          if (hasCount) totalDynamicInstructions += block.count;
           if (!labels.has(block.name)) labels.set(block.name, destination);
           if (!addresses.has(inst.addr)) addresses.set(inst.addr, destination);
           if (inst.addr === fn.address) {
@@ -454,7 +471,7 @@
           const lines = sourceLines.get(file);
           if (!lines.has(line)) lines.set(line, []);
           lines.get(line).push(destination);
-          if (block.count !== null && block.count !== undefined) {
+          if (hasCount) {
             let fileCounts = lineCounts[fnIndex].get(file);
             if (!fileCounts) {
               fileCounts = new Map();
@@ -464,6 +481,12 @@
             if (previous === undefined || block.count > previous) {
               fileCounts.set(line, block.count);
             }
+            let fileWeights = lineWeights[fnIndex].get(file);
+            if (!fileWeights) {
+              fileWeights = new Map();
+              lineWeights[fnIndex].set(file, fileWeights);
+            }
+            fileWeights.set(line, (fileWeights.get(line) ?? 0) + block.count);
           }
         }
       }
@@ -471,7 +494,10 @@
       if (entry && !symbols.has(fn.raw_name)) symbols.set(fn.raw_name, entry);
       return labels;
     });
-    return { addresses, symbols, blocks, functionSources, sourceLines, lineCounts };
+    return {
+      addresses, symbols, blocks, functionSources, sourceLines,
+      lineCounts, lineWeights, totalDynamicInstructions,
+    };
   }
 
   function assemblyOperand(inst, destination, token, target) {
@@ -544,10 +570,56 @@
     scroller.scrollTop = 0;
   }
 
+  let sourceHeatHoverRow = null;
+
+  function clearSourceHeatHover() {
+    const view = $("#source-scroll");
+    view.querySelectorAll(".heat-focus, .heat-focus-start, .heat-focus-end").forEach((row) => {
+      row.classList.remove("heat-focus", "heat-focus-start", "heat-focus-end");
+    });
+    sourceHeatHoverRow = null;
+  }
+
+  function highlightSourceHeatGroup(row) {
+    if (row === sourceHeatHoverRow) return;
+    clearSourceHeatHover();
+    if (!row || !row.classList.contains("has-heat") || row.dataset.count === undefined) return;
+    const rows = Array.from($("#source-scroll").querySelectorAll(".source-line"));
+    const index = rows.indexOf(row);
+    if (index < 0) return;
+    const count = row.dataset.count;
+    let start = index;
+    let end = index;
+    while (
+      start > 0 &&
+      rows[start - 1].classList.contains("has-heat") &&
+      rows[start - 1].dataset.count === count
+    ) start--;
+    while (
+      end + 1 < rows.length &&
+      rows[end + 1].classList.contains("has-heat") &&
+      rows[end + 1].dataset.count === count
+    ) end++;
+    for (let i = start; i <= end; i++) {
+      rows[i].classList.add("heat-focus");
+      if (i === start) rows[i].classList.add("heat-focus-start");
+      if (i === end) rows[i].classList.add("heat-focus-end");
+    }
+    sourceHeatHoverRow = row;
+  }
+
   function paintSourceHeat(file) {
     const view = $("#source-scroll");
+    clearSourceHeatHover();
     const counts = sourceHeatEnabled && file !== null
       ? instructionIndex.lineCounts[current]?.get(file)
+      : null;
+    const weights = sourceHeatEnabled && file !== null
+      ? instructionIndex.lineWeights[current]?.get(file)
+      : null;
+    const totalWeight = instructionIndex.totalDynamicInstructions;
+    const runDurationNs = typeof DATA.run_duration_ns === "number" && DATA.run_duration_ns > 0
+      ? DATA.run_duration_ns
       : null;
     for (const row of view.querySelectorAll(".source-line[data-line]")) {
       const line = Number(row.dataset.line);
@@ -556,6 +628,8 @@
       row.classList.remove("has-heat");
       row.style.removeProperty("--source-heat");
       delete row.dataset.count;
+      delete row.dataset.share;
+      delete row.dataset.durationNs;
       if (count === undefined) {
         row.title = baseTitle;
         continue;
@@ -564,7 +638,20 @@
       row.classList.add("has-heat");
       row.style.setProperty("--source-heat", heat(level, SOURCE_HEAT_ALPHA));
       row.dataset.count = String(count);
-      row.title = `${fmt(count)} ${count === 1 ? "execution" : "executions"} · ${baseTitle}`;
+      let title = `${fmt(count)} ${count === 1 ? "execution" : "executions"} · ${baseTitle}`;
+      if (totalWeight > 0) {
+        const weight = weights?.get(line) ?? 0;
+        const share = weight / totalWeight;
+        const durationNs = runDurationNs === null ? null : runDurationNs * share;
+        row.dataset.share = share.toFixed(6);
+        if (durationNs === null) {
+          title += `\nEstimated work share: ${formatPercent(share)} (runtime unavailable)`;
+        } else {
+          row.dataset.durationNs = String(Math.round(durationNs));
+          title += `\nEstimated runtime: ${formatRuntime(durationNs)} (${formatPercent(share)})`;
+        }
+      }
+      row.title = title;
     }
   }
 
@@ -1504,6 +1591,10 @@
       targets.find((item) => item.fnIndex === current) ?? targets[0];
     jumpToInstruction(target.fnIndex, target.block.name, target.address);
   });
+  $("#source-scroll").addEventListener("mouseover", (e) => {
+    highlightSourceHeatGroup(e.target.closest(".source-line.has-heat"));
+  });
+  $("#source-scroll").addEventListener("mouseleave", clearSourceHeatHover);
 
   $("#source-target").addEventListener("change", (e) => {
     const line = $("#source-scroll .selected")?.dataset.line;

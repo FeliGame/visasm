@@ -82,6 +82,7 @@ def test_profile_pipeline(demo, monkeypatch):
     assert not {"matched_functions", "hottest_block"} & data["summary"].keys()
     assert "hot_max" not in data
     assert all(not {"hot", "profile_acc"} & fn.keys() for fn in data["functions"])
+    assert data["run_duration_ns"] > 0
 
     funcs = {f["display"]: f for f in data["functions"]}
 
@@ -156,6 +157,10 @@ def test_workspace_compiles_source_and_runs_profile(tmp_path):
         heat = job.source_heat()
         assert heat["max_count"] == 20
         assert max(heat["files"][str(source.resolve())].values()) == 20
+        metrics = heat["metrics"][str(source.resolve())]
+        assert metrics
+        assert 0 < sum(metric["share"] for metric in metrics.values()) <= 1.000001
+        assert any((metric["duration_ns"] or 0) > 0 for metric in metrics.values())
         assert set(project.iterdir()) == {include, source}
     finally:
         workspace.close()

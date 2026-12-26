@@ -10,61 +10,83 @@
   <script defer src="workspace.js"></script>
 </head>
 <body>
-  <header class="top">
-    <div class="wordmark"><strong>VISASM</strong><span>Workspace</span></div>
+  <header class="titlebar">
+    <div class="wordmark">
+      <span class="brand-mark" aria-hidden="true">V</span>
+      <strong>VISASM</strong>
+      <span class="wordmark-sub">Workspace</span>
+    </div>
+    <div class="titlebar-actions">
+      <div class="run-actions" data-analysis="profile">
+        <button class="primary run-button" type="submit" form="analysis" value="profile" disabled>
+          <span class="run-spinner" aria-hidden="true"></span>
+          <span class="run-label">Run Profile</span>
+        </button>
+      </div>
+      <div class="run-actions" data-analysis="trace">
+        <button class="primary run-button" type="submit" form="analysis" value="trace" disabled>
+          <span class="run-spinner" aria-hidden="true"></span>
+          <span class="run-label">Run Trace</span>
+        </button>
+      </div>
+    </div>
   </header>
 
   <div class="workspace">
-    <aside id="files" aria-labelledby="files-label">
-      <header class="side-head">
-        <h2 id="files-label">Files</h2>
-        <button class="quiet icon file-controls" id="refresh-files" type="button" title="Refresh files" aria-label="Refresh files">↻</button>
-      </header>
-      <div id="file-browser">
-        <p class="root-path" id="root-path"></p>
+    <nav class="activitybar" aria-label="Activity bar">
+      <button class="activity-button" id="toggle-files" type="button" aria-controls="files" aria-expanded="true" aria-label="Hide Explorer" title="Hide Explorer">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 3.5h7l5 5v12H6z"></path>
+          <path d="M13 3.5v5h5"></path>
+        </svg>
+      </button>
+      <button class="activity-button" id="toggle-console" type="button" aria-controls="console-body" aria-expanded="false" aria-label="Expand bottom panel" title="Expand bottom panel">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5"></rect>
+          <path d="m7 9 3 3-3 3M11.5 15H17"></path>
+        </svg>
+      </button>
+    </nav>
+
+    <aside class="sidebar" id="files" aria-label="Explorer">
+      <section class="explorer">
         <div class="directory">
           <button class="quiet icon" id="parent-dir" type="button" aria-label="Parent directory" title="Parent directory">↑</button>
           <span id="current-dir"></span>
+          <button class="quiet icon file-controls" id="refresh-files" type="button" title="Refresh files" aria-label="Refresh files">↻</button>
         </div>
-        <ul class="file-list" id="file-list"></ul>
-      </div>
-    </aside>
+        <div id="file-browser">
+          <ul class="file-list" id="file-list"></ul>
+        </div>
+      </section>
 
-    <main class="main">
       <section class="setup" id="setup" aria-label="Analysis controls">
         <header class="section-head">
-          <button class="quiet" id="toggle-files" type="button" aria-controls="files" aria-expanded="true">
-            <span class="chevron" aria-hidden="true"></span> Files
-          </button>
-          <span id="job-status" role="status"></span>
-          <div class="run-actions" data-analysis="profile">
-            <button class="quiet" type="button" data-stop="profile" hidden>Stop Profile</button>
-            <button class="primary" type="submit" form="analysis" value="profile" disabled>Run Profile</button>
-          </div>
-          <div class="run-actions" data-analysis="trace">
-            <button class="quiet" type="button" data-stop="trace" hidden>Stop Trace</button>
-            <button class="primary" type="submit" form="analysis" value="trace" disabled>Run Trace</button>
-          </div>
+          <h2>Run</h2>
         </header>
         <form id="analysis">
-          <div class="inputs">
+          <div class="inputs" id="inputs-drop">
             <span class="input-label">Inputs</span>
             <div id="selected-files" class="selected-files"></div>
-            <span id="input-empty" class="muted">Add a source file or ELF from Files</span>
+            <span id="input-empty" class="muted">Drag source files here or click +</span>
           </div>
           <div class="fields">
             <label class="compiler-field">Compiler
               <input id="compiler" name="compiler" placeholder="clang" spellcheck="false">
             </label>
             <label class="flags-field">Compile flags
-              <input id="flags" name="flags" value="-O2 -g -Wl,-q" spellcheck="false">
+              <input id="flags" name="flags" value="-O2 -g -Wl,-q -lm" spellcheck="false">
             </label>
-            <label>Program arguments
-              <input name="arguments" spellcheck="false">
+            <label class="arguments-field" id="arguments-drop">
+              <span class="arguments-head">
+                <span>Program arguments</span>
+                <span class="drop-hint">Drop args file</span>
+              </span>
+              <input id="program-arguments" name="arguments" spellcheck="false">
             </label>
           </div>
           <details class="options">
-            <summary>Options</summary>
+            <summary>Other Options</summary>
             <div class="fields">
               <label>Working directory<input id="working-directory" name="cwd" placeholder="Input folder" spellcheck="false"></label>
               <label>Function filter<input name="function" spellcheck="false"></label>
@@ -76,43 +98,46 @@
           </details>
         </form>
       </section>
+    </aside>
 
-      <section class="viewer" id="viewer" aria-label="Source and analysis report">
-        <div class="viewer-bar">
-          <div class="viewer-tabs" role="group" aria-label="Viewer">
-            <button id="source-tab" data-view="source" type="button" aria-pressed="false">Source</button>
-            <button data-view="profile" type="button" aria-pressed="true">Profile</button>
-            <button data-view="trace" type="button" aria-pressed="false">Trace</button>
+    <div class="workbench">
+      <main class="main">
+        <section class="viewer" id="viewer" aria-label="Source and analysis report">
+          <div class="viewer-bar">
+            <div class="viewer-tabs" id="editor-tabs" role="tablist" aria-label="Editor tabs"></div>
+            <span id="viewer-name"></span>
+            <time id="report-updated" hidden></time>
+            <a class="quiet editor-action" id="export-report" download hidden>Download HTML</a>
           </div>
-          <span id="viewer-name"></span>
-          <time id="report-updated" hidden></time>
-          <a class="quiet" id="export-report" download hidden>Download HTML</a>
-          <button class="quiet" id="expand-report" type="button" aria-pressed="false" hidden>Expand</button>
-        </div>
-        <div class="empty-view" id="empty-view">
-          <h2 id="empty-title">No Profile report</h2>
-        </div>
-        <div class="source-view" id="source-view" hidden></div>
-        <iframe id="profile-frame" title="VISASM Profile report" sandbox="allow-scripts" hidden></iframe>
-        <iframe id="trace-frame" title="VISASM Trace report" sandbox="allow-scripts" hidden></iframe>
-      </section>
+          <div class="empty-view" id="empty-view">
+            <div class="empty-mark" aria-hidden="true">V</div>
+            <h2 id="empty-title">Open a file or run Profile / Trace</h2>
+          </div>
+          <div class="source-view" id="source-view" hidden></div>
+          <div class="report-views" id="report-views" hidden></div>
+        </section>
+      </main>
 
-    </main>
+      <section class="console collapsed" id="console" aria-label="Terminal and analysis output">
+        <div class="console-bar">
+          <div class="console-tabs" role="group" aria-label="Panel tabs">
+            <button id="show-terminal" type="button" aria-pressed="true">Terminal</button>
+            <button id="show-output" type="button" aria-pressed="false">Run output</button>
+          </div>
+        </div>
+        <div id="console-body" hidden>
+          <div id="shell"></div>
+          <pre id="run-output" tabindex="0" hidden></pre>
+        </div>
+      </section>
+    </div>
   </div>
-  <section class="console" id="console" aria-label="Terminal and analysis output">
-    <div class="console-bar">
-      <div class="console-tabs" role="group" aria-label="Console view">
-        <button id="show-terminal" type="button" aria-pressed="true">Terminal</button>
-        <button id="show-output" type="button" aria-pressed="false">Run output</button>
-      </div>
-      <button class="quiet icon" id="toggle-console" type="button" aria-controls="console-body" aria-expanded="false" aria-label="Expand bottom panel">
-        <span class="chevron" aria-hidden="true"></span>
-      </button>
-    </div>
-    <div id="console-body" hidden>
-      <div id="shell"></div>
-      <pre id="run-output" tabindex="0" hidden></pre>
-    </div>
-  </section>
+
+  <footer class="statusbar">
+    <span class="status-brand">VISASM</span>
+    <span id="job-status" role="status"></span>
+    <span class="status-spacer"></span>
+    <span class="status-item">Workspace</span>
+  </footer>
 </body>
 </html>

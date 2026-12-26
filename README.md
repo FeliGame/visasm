@@ -40,6 +40,7 @@ visasm profile ./demo -- 2000
 打开 `visasm-output/profile/demo/report.html`。**Overview** 展示热点函数和 BB 执行次数，**Call graph** 展示 BOLT 解析的直接调用和尾调用。
 
 函数视图的 **Source** 面板沿用 CFG 的对数热度色阶，为当前函数映射到的源码行着色；同一行映射多个基本块时取最大执行次数。
+悬浮源码行可查看执行次数、估算运行时长和占比（按实测运行墙钟时间与动态指令占比估算）。
 
 - `--work-dir DIR` 指定插桩 ELF 和 fdata 的存放目录。默认在 `visasm-output/profile/<binary>/` 下为每次运行创建一个 `run-*` 子目录。
 - `--fdata-out FILE` 指定生成的 fdata 路径，默认文件名为 `profile.fdata`。

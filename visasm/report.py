@@ -129,6 +129,7 @@ def build_payload(
     binary: str,
     profile: Optional[str],
     title: Optional[str] = None,
+    run_duration_ns: Optional[int] = None,
 ) -> dict:
     names = {f.name for f in functions}
     demangled = demangle(names)
@@ -147,6 +148,7 @@ def build_payload(
         "title": title or Path(binary).name,
         "binary": str(Path(binary).resolve()),
         "profile": str(Path(profile).resolve()) if profile else None,
+        "run_duration_ns": run_duration_ns,
         "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
         "summary": {
             "functions": len(functions),

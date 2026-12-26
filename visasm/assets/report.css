@@ -454,6 +454,18 @@ button.source-line:hover { background-image: linear-gradient(#2f6feb1a, #2f6feb1
   outline-offset: -2px;
 }
 .source-line.selected .source-lineno { color: #18447f; background-color: transparent; font-weight: 600; }
+.source-line.heat-focus {
+  position: relative;
+  z-index: 1;
+  box-shadow: inset 2px 0 0 var(--accent), inset -2px 0 0 var(--accent);
+}
+.source-line.heat-focus-start {
+  box-shadow: inset 0 2px 0 var(--accent), inset 2px 0 0 var(--accent), inset -2px 0 0 var(--accent);
+}
+.source-line.heat-focus-end {
+  box-shadow: inset 0 -2px 0 var(--accent), inset 2px 0 0 var(--accent), inset -2px 0 0 var(--accent);
+}
+.source-line.heat-focus-start.heat-focus-end { box-shadow: inset 0 0 0 2px var(--accent); }
 
 @media (max-width: 900px) {
   .stage { --panel-gap: 10px; }

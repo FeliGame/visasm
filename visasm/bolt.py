@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -134,8 +135,10 @@ class Bolt:
         proc = self._run(argv)
         return proc.stdout
 
-def run_instrumented(binary: str, args: list[str], cwd: Optional[str] = None) -> None:
+def run_instrumented(binary: str, args: list[str], cwd: Optional[str] = None) -> int:
     try:
+        start = time.monotonic_ns()
         subprocess.run([os.path.abspath(binary), *args], cwd=cwd, env=_env(), check=True)
+        return time.monotonic_ns() - start
     except subprocess.CalledProcessError as exc:
         raise BoltError(f"instrumented program exited with {exc.returncode}") from exc

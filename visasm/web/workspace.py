@@ -75,12 +75,20 @@ def build_source_heat(report: Path) -> dict:
     """Extract profile heat per source file and line from an HTML report."""
     payload = _report_payload(report)
     if payload.get("timeline") is not None or not payload.get("profile"):
-        return {"files": {}, "max_count": 1}
+        return {
+            "files": {},
+            "metrics": {},
+            "max_count": 1,
+            "run_duration_ns": None,
+        }
 
     source_files = payload.get("source_files") or {}
     instruction_files = payload.get("instruction_files") or {}
+    run_duration_ns = payload.get("run_duration_ns")
     files: dict[str, dict[int, int]] = {}
+    dynamic_instructions: dict[str, dict[int, int]] = {}
     max_count = 1
+    total_dynamic_instructions = 0
     for function in payload.get("functions") or []:
         max_count = max(max_count, int(function.get("exec_count") or 0))
         for block in function.get("blocks") or []:
@@ -90,7 +98,15 @@ def build_source_heat(report: Path) -> dict:
                 max_count = max(max_count, count)
             else:
                 count = None
-            for inst in block.get("insts") or []:
+            insts = block.get("insts") or []
+            executable = [
+                inst for inst in insts
+                if not inst.get("data")
+                and not (inst.get("text") or "").lstrip().startswith("!CFI")
+            ]
+            if count is not None:
+                total_dynamic_instructions += count * len(executable)
+            for inst in executable:
                 if count is None:
                     continue
                 match = _DEBUG_LOCATION_RE.fullmatch(inst.get("debug") or "")
@@ -104,7 +120,30 @@ def build_source_heat(report: Path) -> dict:
                 previous = counts.get(line)
                 if previous is None or count > previous:
                     counts[line] = count
-    return {"files": files, "max_count": max_count}
+                weights = dynamic_instructions.setdefault(file, {})
+                weights[line] = weights.get(line, 0) + count
+
+    metrics: dict[str, dict[int, dict]] = {}
+    for file, lines in dynamic_instructions.items():
+        file_metrics = metrics.setdefault(file, {})
+        for line, weight in lines.items():
+            share = weight / total_dynamic_instructions if total_dynamic_instructions else 0.0
+            duration_ns = (
+                round(run_duration_ns * share)
+                if isinstance(run_duration_ns, (int, float)) and run_duration_ns > 0
+                else None
+            )
+            file_metrics[line] = {
+                "instructions": weight,
+                "share": share,
+                "duration_ns": duration_ns,
+            }
+    return {
+        "files": files,
+        "metrics": metrics,
+        "max_count": max_count,
+        "run_duration_ns": run_duration_ns,
+    }
 
 
 class AnalysisJob:
@@ -314,7 +353,7 @@ class Workspace:
             compiler = shlex.split(text_option(options, "compiler").strip() or default_compiler)
             if not compiler:
                 raise ValueError("Select a compiler")
-            flags = shlex.split(text_option(options, "flags", "-O2 -g -Wl,-q"))
+            flags = shlex.split(text_option(options, "flags", "-O2 -g -Wl,-q -lm"))
 
         commands = []
         job = AnalysisJob(self.directory, cwd, commands, mode)

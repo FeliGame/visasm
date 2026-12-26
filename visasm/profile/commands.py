@@ -100,14 +100,20 @@ def cmd_profile(args) -> int:
     bolt.instrument(binary, out_bin, profile, extra_opts=args.bolt_opt or [])
 
     print(f"[2/3] running {out_bin} {' '.join(args.program_args or [])}")
-    run_instrumented(out_bin, args.program_args or [])
+    run_duration_ns = run_instrumented(out_bin, args.program_args or [])
     if not Path(profile).exists():
         raise SystemExit("visasm: instrumented program did not write a profile")
 
     print("[3/3] matching profile to machine CFG")
     text = _dump(args, binary, profile)
     functions = [f for f in parse_print_cfg(text) if f.blocks]
-    payload = build_payload(functions, binary, profile, title=args.title)
+    payload = build_payload(
+        functions,
+        binary,
+        profile,
+        title=args.title,
+        run_duration_ns=run_duration_ns,
+    )
     out = args.output or str(output_directory("profile", binary) / "report.html")
     if args.json:
         Path(args.json).write_text(json.dumps(payload, indent=1), encoding="utf-8")
