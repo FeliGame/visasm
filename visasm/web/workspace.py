@@ -40,6 +40,20 @@ def text_option(options: dict, name: str, default: str = "") -> str:
     return value
 
 
+def split_compiler_command(command: str) -> tuple[list[str], list[str]]:
+    tokens = shlex.split(command)
+    if not tokens:
+        raise ValueError("Enter a compiler command")
+    split = next(
+        (index for index, token in enumerate(tokens) if token.startswith("-")),
+        len(tokens),
+    )
+    compiler = tokens[:split]
+    if not compiler:
+        raise ValueError("Compiler command must start with a compiler executable")
+    return compiler, tokens[split:]
+
+
 def _report_payload(report: Path) -> dict:
     text = report.read_text(encoding="utf-8")
     marker = "const DATA = "
@@ -359,10 +373,14 @@ class Workspace:
         compiler = flags = None
         if kinds != ["elf"]:
             default_compiler = "clang++" if any(path.suffix in _CXX_EXTENSIONS for path in sources) else "clang"
-            compiler = shlex.split(text_option(options, "compiler").strip() or default_compiler)
+            compiler_command = text_option(options, "compiler_command").strip()
+            if compiler_command:
+                compiler, flags = split_compiler_command(compiler_command)
+            else:
+                compiler = shlex.split(text_option(options, "compiler").strip() or default_compiler)
+                flags = shlex.split(text_option(options, "flags", "-O2 -g -Wl,-q -lm"))
             if not compiler:
                 raise ValueError("Select a compiler")
-            flags = shlex.split(text_option(options, "flags", "-O2 -g -Wl,-q -lm"))
 
         commands = []
         job = AnalysisJob(self.directory, cwd, commands, mode)
