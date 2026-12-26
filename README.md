@@ -65,8 +65,10 @@ cmake -S ~/llvm-project-22.1.8/bolt -B ~/bolt-build -G Ninja \
   -DBOLT_TARGETS_TO_BUILD=AArch64 \
   -DBOLT_ENABLE_RUNTIME=ON
 ninja -C ~/bolt-build llvm-bolt
-export VISASM_BOLT_BIN="$HOME/bolt-build/bin"
+export PATH="$HOME/bolt-build/bin:$PATH"
 ```
+
+`visasm` 优先使用 `--llvm-bin` 和 `PATH`，同时会从 `LD_LIBRARY_PATH` 中的 `<prefix>/lib` 推导 `<prefix>/bin`；也兼容 `LLVM_BIN`、`LLVM_HOME`、`LLVM_DIR`、`LLVM_CONFIG` 以及 PATH 中的 `llvm-config --bindir`。子进程会保留当前 `LD_LIBRARY_PATH`。
 
 ## 通用报告选项
 

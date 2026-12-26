@@ -23,7 +23,10 @@ def build_parser() -> argparse.ArgumentParser:
     program_args_help = "Pass target program arguments after '--'."
 
     def common(sp):
-        sp.add_argument("--llvm-bin", help="directory containing llvm-bolt/merge-fdata")
+        sp.add_argument(
+            "--llvm-bin",
+            help="LLVM bin directory (overrides PATH and LLVM_* lookup variables)",
+        )
         sp.add_argument("-v", "--verbose", action="store_true")
 
     web = sub.add_parser("serve", help="Open the local browser workspace for BOLT Profile")

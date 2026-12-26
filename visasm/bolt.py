@@ -21,34 +21,117 @@ class BoltError(RuntimeError):
 
 
 def _env() -> dict[str, str]:
-    """Return an environment where LLVM shared libraries resolve correctly.
+    """Return the active environment, including PATH and LD_LIBRARY_PATH."""
+    return dict(os.environ)
 
-    Some IDE shells inject their own (older) libstdc++ into LD_LIBRARY_PATH,
-    which breaks LLVM binaries.  Drop it unless the user overrides it.
-    """
-    env = dict(os.environ)
-    if "VISASM_KEEP_LD_LIBRARY_PATH" not in env:
-        env.pop("LD_LIBRARY_PATH", None)
-    return env
+
+def _llvm_config_bindir(value: str) -> Optional[Path]:
+    command = shutil.which(value)
+    if command is None:
+        candidate = Path(value).expanduser()
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            command = str(candidate)
+    if command is None:
+        return None
+    try:
+        proc = subprocess.run(
+            [command, "--bindir"],
+            env=_env(),
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    bindir = proc.stdout.strip()
+    return Path(bindir).expanduser() if bindir else None
+
+
+def _ld_library_bin_dirs() -> list[Path]:
+    """Derive bin directories from library directories in LD_LIBRARY_PATH."""
+    dirs: list[Path] = []
+    for raw in os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep):
+        if not raw:
+            continue
+        lib_dir = Path(raw).expanduser()
+        dirs.append(lib_dir)
+        dirs.append(lib_dir.parent / "bin")
+        if (
+            lib_dir.name in ("lib", "lib32", "lib64")
+            and lib_dir.parent.name in ("lib", "lib32", "lib64")
+        ):
+            dirs.append(lib_dir.parent.parent / "bin")
+    return dirs
+
+
+def _llvm_env_bin_dirs() -> list[Path]:
+    """Return directories implied by common LLVM environment variables."""
+    dirs: list[Path] = []
+
+    llvm_bin = os.environ.get("LLVM_BIN")
+    if llvm_bin:
+        dirs.append(Path(llvm_bin).expanduser())
+
+    llvm_home = os.environ.get("LLVM_HOME")
+    if llvm_home:
+        dirs.append(Path(llvm_home).expanduser() / "bin")
+
+    llvm_dir = os.environ.get("LLVM_DIR")
+    if llvm_dir:
+        root = Path(llvm_dir).expanduser()
+        try:
+            root = root.resolve()
+        except OSError:
+            pass
+        dirs.append(root / "bin")
+        # LLVM_DIR conventionally points to <prefix>/lib/cmake/llvm.
+        if (
+            root.name == "llvm"
+            and root.parent.name == "cmake"
+            and len(root.parents) >= 3
+        ):
+            dirs.append(root.parents[2] / "bin")
+
+    llvm_config = os.environ.get("LLVM_CONFIG")
+    if llvm_config:
+        bindir = _llvm_config_bindir(llvm_config)
+        if bindir is not None:
+            dirs.append(bindir)
+
+    return dirs
 
 
 def find_tool(name: str, llvm_bin: Optional[str] = None) -> str:
-    candidates = []
+    candidates: list[Path] = []
     if llvm_bin:
-        candidates.append(Path(llvm_bin) / name)
-    if os.environ.get("VISASM_BOLT_BIN"):
-        candidates.append(Path(os.environ["VISASM_BOLT_BIN"]) / name)
+        candidates.append(Path(llvm_bin).expanduser() / name)
+
     found = shutil.which(name)
     if found:
         candidates.append(Path(found))
-    # Development fallback: the build used while creating visasm.
-    candidates.append(Path("/home/feli/bolt-build/bin") / name)
 
+    candidates.extend(directory / name for directory in _ld_library_bin_dirs())
+    candidates.extend(directory / name for directory in _llvm_env_bin_dirs())
+
+    llvm_config = shutil.which("llvm-config")
+    if llvm_config:
+        bindir = _llvm_config_bindir(llvm_config)
+        if bindir is not None:
+            candidates.append(bindir / name)
+
+    seen = set()
     for cand in candidates:
+        key = str(cand)
+        if key in seen:
+            continue
+        seen.add(key)
         if cand.is_file() and os.access(cand, os.X_OK):
             return str(cand)
     raise BoltError(
-        f"cannot find {name}; pass --llvm-bin <dir> or set VISASM_BOLT_BIN"
+        f"cannot find {name}; pass --llvm-bin <dir>, add the LLVM bin "
+        "directory to PATH, or expose an LLVM installation through "
+        "LD_LIBRARY_PATH/LLVM_BIN/LLVM_HOME/LLVM_DIR/LLVM_CONFIG"
     )
 
 
@@ -64,11 +147,17 @@ class Bolt:
     def _find_runtime_lib(self) -> Optional[str]:
         tool = Path(self.bolt).resolve()
         roots = [tool.parent.parent, tool.parent.parent.parent]
+        candidates = []
         for root in roots:
             for rel in ("lib", "bolt_rt-bins/lib"):
                 cand = root / rel / "libbolt_rt_instr.a"
-                if cand.is_file():
-                    return str(cand)
+                candidates.append(cand)
+        for raw in os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep):
+            if raw:
+                candidates.append(Path(raw).expanduser() / "libbolt_rt_instr.a")
+        for cand in candidates:
+            if cand.is_file():
+                return str(cand)
         return None
 
     def _run(self, argv: list[str], **kwargs) -> subprocess.CompletedProcess:

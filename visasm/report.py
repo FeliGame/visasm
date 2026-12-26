@@ -197,9 +197,9 @@ def _disassemble(binary: str, llvm_bin: Optional[str]) -> dict:
 
 
 def _symbolize_sources(binary: str, addresses: Iterable[int], llvm_bin: Optional[str]) -> dict:
-    tool = shutil.which("llvm-symbolizer", path=llvm_bin) if llvm_bin else None
-    tool = tool or shutil.which("llvm-symbolizer")
-    if tool is None:
+    try:
+        tool = find_tool("llvm-symbolizer", llvm_bin)
+    except BoltError:
         return {}
     try:
         result = subprocess.run(
