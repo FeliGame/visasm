@@ -41,7 +41,15 @@
   const compact = window.matchMedia("(max-width: 900px)");
   const graphs = {
     callgraph: { svg: $("#cg"), canvas: $("#cg-canvas"), nodeClass: ".cg-node", min: 0.05, max: 4, fitMax: 1.6 },
-    function: { svg: $("#cfg"), canvas: $("#canvas"), nodeClass: ".bb", min: 0.1, max: 3.5, fitMax: 1.4 },
+    function: {
+      svg: $("#cfg"),
+      canvas: $("#canvas"),
+      nodeClass: ".bb",
+      min: 0.1,
+      max: 3.5,
+      fitMax: 1.4,
+      blocks: new Map(),
+    },
   };
 
   // ---------------------------------------------------------------- utils
@@ -353,6 +361,7 @@
     g.innerHTML = "";
     cfgNodes = [];
     cfgEdges = [];
+    graphs.function.blocks = new Map();
     if (!fn.blocks.length) {
       graphs.function.bbox = null;
       return;
@@ -438,11 +447,12 @@
 
       node.addEventListener("click", (e) => {
         e.stopPropagation();
-        selectBlock(fn, B.name, true);
+        selectBlock(fn, B.name, true, true);
         revealInspector();
         syncHash("replace");
       });
       nodeLayer.appendChild(node);
+      graphs.function.blocks.set(B.name, a);
     });
 
     graphs.function.bbox = geom.bbox;
@@ -785,7 +795,7 @@
 
   function jumpToInstruction(fnIndex, block, address, showSource = false) {
     if (fnIndex !== current) showFunction(fnIndex);
-    if (block !== selected) selectBlock(FUNCS[current], block, false);
+    if (block !== selected) selectBlock(FUNCS[current], block, false, true);
     const row = selectedAssemblyGroups.map((group) => group.querySelector(`[data-address="${address}"]`)).find(Boolean);
     highlightInstruction(row, showSource);
     row?.focus({ preventScroll: true });
@@ -849,7 +859,7 @@
     notice.hidden = Boolean(DATA.assembly);
   }
 
-  function selectBlock(fn, name, scroll) {
+  function selectBlock(fn, name, scroll, focus = false) {
     const B = fn.blocks.find((b) => b.name === name);
     if (!B) return;
     selected = name;
@@ -876,6 +886,11 @@
     for (const group of selectedAssemblyGroups) group.classList.add("block-selected");
     if (scroll) scrollAssemblyTo(selectedAssemblyGroups[0]?.firstElementChild);
     selectBlockSource(B, instructionIndex.functionSources[current]);
+    if (focus) {
+      requestAnimationFrame(() => {
+        if (activeView === "function" && selected === name) focusGraphBlock(name);
+      });
+    }
   }
 
   // ----------------------------------------------------------- callgraph
@@ -1484,6 +1499,28 @@
     applyGraphView(graph);
   }
 
+  function focusGraphBlock(name) {
+    const graph = graphs.function;
+    const box = graph.blocks.get(name);
+    if (activeView !== "function" || !graph.bbox || !box || !graph.view) return;
+    const { x, w, h } = graphViewport();
+    const availableH = Math.max(1, h - 52);
+    const pad = Math.min(24, w / 8, availableH / 8);
+    const focusK = Math.min(
+      Math.max(1, w - pad * 2) / Math.max(1, box.w),
+      Math.max(1, availableH - pad * 2) / Math.max(1, box.h),
+      1.15
+    );
+    const k = clamp(focusK, graph.min, graph.max);
+    graph.view = {
+      k,
+      x: x + w / 2 - (box.x + box.w / 2) * k,
+      y: availableH / 2 - (box.y + box.h / 2) * k,
+      fitted: false,
+    };
+    applyGraphView(graph);
+  }
+
   function zoomGraph(graph, factor, x, y) {
     const v = graph.view;
     if (!v || !graph.bbox) return;
@@ -1637,7 +1674,7 @@
           wantedBlock !== selected &&
           fn.blocks.some((block) => block.name === wantedBlock)
         ) {
-          selectBlock(fn, wantedBlock, true);
+          selectBlock(fn, wantedBlock, true, true);
         }
 
         const file = params.get("file");
@@ -1657,7 +1694,7 @@
           }
           if (target) {
             if (target.block.name !== selected) {
-              selectBlock(fn, target.block.name, true);
+              selectBlock(fn, target.block.name, true, true);
             }
             sourceView.file = file;
             const row = selectedAssemblyGroups
@@ -1811,7 +1848,7 @@
   $("#detail-edges").addEventListener("click", (e) => {
     const link = e.target.closest(".chip");
     if (!link) return;
-    selectBlock(FUNCS[current], link.dataset.jump, true);
+    selectBlock(FUNCS[current], link.dataset.jump, true, true);
     syncHash("replace");
     $("#detail-head .bname").setAttribute("tabindex", "-1");
     $("#detail-head .bname").focus({ preventScroll: true });
@@ -1820,7 +1857,7 @@
   $("#blocklist").addEventListener("click", (e) => {
     const block = e.target.closest("button[data-name]");
     if (!block) return;
-    selectBlock(FUNCS[current], block.dataset.name, true);
+    selectBlock(FUNCS[current], block.dataset.name, true, true);
     if (compact.matches) revealInspector();
     syncHash("replace");
   });
@@ -1838,7 +1875,7 @@
     const fnIndex = Number(group.dataset.fn);
     if (fnIndex !== current) showFunction(fnIndex);
     if (block !== selected || e.target.closest(".asm-block-label")) {
-      selectBlock(FUNCS[current], block, false);
+      selectBlock(FUNCS[current], block, false, true);
     }
     highlightInstruction(e.target.closest(".asm-instruction"), true);
     syncHash("replace");

@@ -11,7 +11,7 @@ import pytest
 
 from visasm.bolt import find_tool
 from visasm.cli import main
-from visasm.web.workspace import Workspace
+from visasm.web.workspace import Workspace, split_compiler_command
 
 ROOT = Path(__file__).resolve().parent.parent
 DEMO_C = ROOT / "tests" / "fixtures" / "demo.c"
@@ -127,6 +127,19 @@ def test_report_requires_binary(tmp_path):
         main(["report", str(tmp_path / "missing")])
 
 
+def test_split_compiler_command():
+    compiler, flags = split_compiler_command("clang -O2 -g -Wl,-q -lm")
+    assert compiler == ["clang"]
+    assert flags == ["-O2", "-g", "-Wl,-q", "-lm"]
+
+    compiler, flags = split_compiler_command("ccache clang -std=c11 -I'include dir'")
+    assert compiler == ["ccache", "clang"]
+    assert flags == ["-std=c11", "-Iinclude dir"]
+
+    with pytest.raises(ValueError, match="compiler executable"):
+        split_compiler_command("-O2 -lm")
+
+
 def test_workspace_compiles_source_and_runs_profile(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
@@ -143,7 +156,7 @@ def test_workspace_compiles_source_and_runs_profile(tmp_path):
     job = workspace.start({
         "mode": "profile",
         "inputs": ["include/example.h", source.name],
-        "compiler": _clang(),
+        "compiler_command": f"{_clang()} -O2 -g -Wl,-q -lm",
         "arguments": "20",
     })
     try:

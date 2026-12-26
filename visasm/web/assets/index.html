@@ -16,14 +16,6 @@
       <strong>VISASM</strong>
       <span class="wordmark-sub">Workspace</span>
     </div>
-    <div class="titlebar-actions">
-      <div class="run-actions" data-analysis="profile">
-        <button class="primary run-button" type="submit" form="analysis" value="profile" disabled>
-          <span class="run-spinner" aria-hidden="true"></span>
-          <span class="run-label">Run Profile</span>
-        </button>
-      </div>
-    </div>
   </header>
 
   <div class="workspace">
@@ -55,21 +47,16 @@
       </section>
 
       <section class="setup" id="setup" aria-label="Analysis controls">
-        <header class="section-head">
-          <h2>Run</h2>
-        </header>
         <form id="analysis">
           <div class="inputs" id="inputs-drop">
-            <span class="input-label">Inputs</span>
+            <span class="input-label">Source files</span>
             <div id="selected-files" class="selected-files"></div>
             <span id="input-empty" class="muted">Drag source files here or click +</span>
           </div>
           <div class="fields">
-            <label class="compiler-field">Compiler
-              <input id="compiler" name="compiler" placeholder="clang" spellcheck="false">
-            </label>
-            <label class="flags-field">Compile flags
-              <input id="flags" name="flags" value="-O2 -g -Wl,-q -lm" spellcheck="false">
+            <label class="compiler-command-field">Compiler command
+              <input id="compiler-command" name="compiler_command"
+                     value="clang -O2 -g -Wl,-q -lm" spellcheck="false" autocomplete="off">
             </label>
             <label class="arguments-field" id="arguments-drop">
               <span class="arguments-head">
@@ -78,6 +65,12 @@
               </span>
               <input id="program-arguments" name="arguments" spellcheck="false">
             </label>
+          </div>
+          <div class="run-actions" data-analysis="profile">
+            <button class="primary run-button" type="submit" value="profile" disabled>
+              <span class="run-spinner" aria-hidden="true"></span>
+              <span class="run-label">Run Profile</span>
+            </button>
           </div>
         </form>
       </section>

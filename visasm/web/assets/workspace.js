@@ -5,6 +5,8 @@ const form = byId("analysis");
 const workspace = document.querySelector(".workspace");
 const runButtons = document.querySelectorAll(".run-actions button[type=submit]");
 const narrow = window.matchMedia("(max-width: 700px)");
+const CXX_SOURCE_RE = /\.(cc|cpp|cxx|c\+\+|C)$/;
+const DEFAULT_COMPILE_FLAGS = "-O2 -g -Wl,-q -lm";
 const reportDate = new Intl.DateTimeFormat(undefined, {
   year: "numeric", month: "2-digit", day: "2-digit",
   hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
@@ -686,9 +688,8 @@ function renderInputs() {
     return chip;
   }));
   const elf = inputs[0]?.kind === "elf";
-  for (const name of ["compiler", "flags"]) form.elements.namedItem(name).disabled = elf;
-  const cxx = inputs.some((entry) => /\.(cc|cpp|cxx|c\+\+|C)$/.test(entry.name));
-  byId("compiler").placeholder = cxx ? "clang++" : "clang";
+  byId("compiler-command").disabled = elf;
+  setDefaultCompilerCommand();
   const primary = inputs.find((entry) => entry.kind !== "header");
   byId("input-empty").hidden = Boolean(primary);
   for (const button of runButtons) {
@@ -706,6 +707,15 @@ function renderInputs() {
     updateEditorChrome();
     highlightFiles();
   }
+}
+
+function setDefaultCompilerCommand() {
+  const input = byId("compiler-command");
+  if (input.dataset.edited) return;
+  const cxx = [...selected.values()].some((entry) => CXX_SOURCE_RE.test(entry.name));
+  const defaultCompiler = cxx ? "clang++" : "clang";
+  input.placeholder = `${defaultCompiler} ${DEFAULT_COMPILE_FLAGS}`;
+  input.value = `${input.dataset.configuredCompiler || defaultCompiler} ${DEFAULT_COMPILE_FLAGS}`;
 }
 
 function toggleInput(entry) {
@@ -944,6 +954,9 @@ byId("toggle-console").addEventListener("click", () => {
 });
 byId("show-terminal").addEventListener("click", () => setConsole(true, "terminal"));
 byId("show-output").addEventListener("click", () => setConsole(true, "output"));
+byId("compiler-command").addEventListener("input", (event) => {
+  event.target.dataset.edited = "true";
+});
 byId("source-view").addEventListener("mouseover", (event) => {
   highlightSourceHeatGroup(event.target.closest(".source-line.has-heat"));
 });
@@ -988,7 +1001,7 @@ attachFileDropTarget(byId("inputs-drop"), async (event) => {
   const files = droppedFiles(event.dataTransfer);
   const accepted = files.filter((file) => file.kind === "source" || file.kind === "header");
   if (!accepted.length) {
-    if (files.length) status("Drag source or header files into Inputs", true);
+    if (files.length) status("Drag source or header files here", true);
     return;
   }
   if ([...selected.values()].some((entry) => entry.kind === "elf")) selected.clear();
@@ -1010,8 +1023,8 @@ setFilesOpen(!narrow.matches);
 updateEditorChrome();
 browse();
 request("api/config").then((config) => {
-  for (const [name, value] of Object.entries(config)) {
-    const input = form.elements.namedItem(name);
-    if (input && !input.value) input.value = value;
+  if (typeof config.compiler === "string" && config.compiler) {
+    byId("compiler-command").dataset.configuredCompiler = config.compiler;
+    setDefaultCompilerCommand();
   }
 }).catch((error) => status(error.message, true));
