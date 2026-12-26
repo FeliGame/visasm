@@ -6,6 +6,7 @@ const workspace = document.querySelector(".workspace");
 const runButtons = document.querySelectorAll(".run-actions button[type=submit]");
 const stopButtons = document.querySelectorAll("[data-stop]");
 const viewerTabs = document.querySelectorAll("[data-view]");
+const sourceTab = byId("source-tab");
 const narrow = window.matchMedia("(max-width: 620px)");
 const reportDate = new Intl.DateTimeFormat(undefined, {
   year: "numeric", month: "2-digit", day: "2-digit",
@@ -19,6 +20,7 @@ const selected = new Map();
 let folder = ".", parent = null;
 let preview = null, previewRequest = 0, browseRequest = 0;
 let viewer = "profile", outputMode = "profile";
+let sourceAvailable = true;
 let consoleView = "terminal";
 
 async function request(path, data) {
@@ -111,7 +113,9 @@ async function browse(path = ".") {
   }
 }
 
-async function showFile(entry) {
+const isTextSource = (entry) => entry.kind === "source" || entry.kind === "header";
+
+async function showFile(entry, reveal = true) {
   const version = ++previewRequest;
   try {
     const data = await request("api/source?path=" + encodeURIComponent(entry.path));
@@ -142,8 +146,9 @@ async function showFile(entry) {
     }
     view.replaceChildren(fragment);
     view.scrollTop = 0;
-    if (narrow.matches) setFilesOpen(false);
-    setViewer("source");
+    const revealSource = sourceAvailable && (reveal || viewer === "source");
+    if (revealSource && narrow.matches) setFilesOpen(false);
+    if (revealSource) setViewer("source");
     highlightFiles();
   } catch (error) {
     if (version === previewRequest) status(error.message, true);
@@ -177,21 +182,36 @@ function renderInputs() {
   byId("input-empty").hidden = Boolean(primary);
   for (const button of runButtons) button.disabled = !primary || jobs.has(button.value);
   for (const button of stopButtons) button.hidden = !jobs.get(button.dataset.stop)?.id;
+  const hasTextSource = inputs.some(isTextSource);
+  const sourceHidden = inputs.length > 0 && !hasTextSource;
+  sourceAvailable = !sourceHidden;
+  sourceTab.hidden = sourceHidden;
+  if (sourceHidden && viewer === "source") {
+    setViewer(reports[outputMode] ? outputMode : "profile");
+  }
   highlightFiles();
 }
 
 function toggleInput(entry) {
-  if (selected.has(entry.path)) selected.delete(entry.path);
-  else {
+  const adding = !selected.has(entry.path);
+  if (!adding) {
+    selected.delete(entry.path);
+  } else {
     if (entry.kind === "elf" || [...selected.values()].some((input) => input.kind === "elf")) {
       selected.clear();
     }
     selected.set(entry.path, entry);
   }
   renderInputs();
+  if (adding && isTextSource(entry)) {
+    showFile(entry, viewer === "source");
+  }
 }
 
 function setViewer(next) {
+  if (next === "source" && !sourceAvailable) {
+    next = reports[outputMode] ? outputMode : "profile";
+  }
   viewer = next;
   const report = reports[next];
   const showSource = next === "source" && Boolean(preview);

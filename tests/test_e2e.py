@@ -158,6 +158,27 @@ def test_workspace_compiles_source_and_runs_profile(tmp_path):
         workspace.close()
 
 
+def test_workspace_browses_entire_server_filesystem(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    source = outside / "outside.c"
+    source.write_text("int main(void) { return 0; }\n")
+
+    workspace = Workspace(project, tmp_path)
+    parent = workspace.browse("..")
+    assert parent["root"] == str(Path("/"))
+    assert parent["path"] == str(tmp_path)
+    assert parent["parent"] == str(tmp_path.parent)
+    assert any(entry["path"] == str(outside) for entry in parent["entries"])
+    assert workspace.preview(str(source))["kind"] == "source"
+
+    filesystem_root = workspace.browse("/")
+    assert filesystem_root["path"] == str(Path("/"))
+    assert filesystem_root["parent"] is None
+
+
 def test_assembly_includes_sections_outside_cfg_filter(demo):
     if not _tool("llvm-objdump") and not shutil.which("objdump"):
         pytest.skip("llvm-objdump or objdump is required")

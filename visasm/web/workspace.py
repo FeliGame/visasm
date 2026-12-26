@@ -137,41 +137,40 @@ class Workspace:
         self.active_jobs: dict[str, AnalysisJob] = {}
 
     def path(self, value: str) -> Path:
-        resolved = (self.root / value).resolve(strict=True)
-        if not resolved.is_relative_to(self.root):
-            raise ValueError("Path is outside the workspace")
-        return resolved
+        try:
+            # An absolute value replaces self.root; relative values remain
+            # anchored at the directory passed to ``visasm serve``.
+            return (self.root / value).resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            raise ValueError("Path does not exist or is not accessible") from exc
 
     def browse(self, value: str) -> dict:
         directory = self.path(value)
+        if not directory.is_dir():
+            raise ValueError("Select a directory")
         entries = []
         for path in directory.iterdir():
             if path.name.startswith("."):
                 continue
-            if path.is_symlink():
-                try:
-                    if not path.resolve(strict=True).is_relative_to(self.root):
-                        continue
-                except (OSError, RuntimeError):
-                    continue
-            if path.is_dir():
-                kind = "directory"
-            elif path.is_file():
-                try:
+            try:
+                if path.is_dir():
+                    kind = "directory"
+                elif path.is_file():
                     kind = file_kind(path)
-                except OSError:
-                    kind = "text"
-            else:
+                else:
+                    continue
+            except OSError:
                 continue
             entries.append({
-                "name": path.name, "path": str(path.relative_to(self.root)),
+                "name": path.name, "path": str(path),
                 "directory": kind == "directory", "kind": kind,
             })
         entries.sort(key=lambda item: (not item["directory"], item["name"].casefold()))
+        filesystem_root = Path(directory.anchor or "/")
         return {
-            "root": str(self.root),
-            "path": str(directory.relative_to(self.root)),
-            "parent": None if directory == self.root else str(directory.parent.relative_to(self.root)),
+            "root": str(filesystem_root),
+            "path": str(directory),
+            "parent": None if directory.parent == directory else str(directory.parent),
             "entries": entries,
         }
 

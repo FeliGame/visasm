@@ -9,7 +9,6 @@ import sys
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
@@ -40,7 +39,7 @@ class WorkspaceServer(ThreadingHTTPServer):
 
     def __init__(self, root: Path, directory: Path, port: int):
         self.workspace = Workspace(root, directory)
-        self.prefix = f"/{token_urlsafe(24)}/"
+        self.prefix = "/"
         self.terminal = None
         self.terminal_lock = Lock()
         super().__init__(("127.0.0.1", port), WorkspaceHandler)
@@ -58,7 +57,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
     server: WorkspaceServer
 
     def log_message(self, format: str, *args) -> None:
-        # Request paths contain the per-server access token.
+        # Keep the terminal clean; cmd_serve prints the workspace URL.
         return
 
     def headers_for(self, content_type: str, length: int, *, policy: str = _WORKSPACE_POLICY,
@@ -214,8 +213,7 @@ def cmd_serve(args) -> int:
     try:
         with TemporaryDirectory(prefix="visasm-web-") as directory:
             with WorkspaceServer(Path(args.root), Path(directory), args.port) as server:
-                print(f"VISASM workspace  {server.origin}{server.prefix}", flush=True)
-                print(f"Files             {server.workspace.root}", flush=True)
+                print(server.origin, flush=True)
                 try:
                     server.serve_forever()
                 except KeyboardInterrupt:
