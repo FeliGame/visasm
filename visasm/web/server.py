@@ -120,6 +120,14 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 if terminal is None:
                     raise FileNotFoundError("Open the terminal to start a shell")
                 self.respond(terminal.poll(self.offset(query)))
+        elif route.startswith("api/heat/"):
+            job = workspace.jobs.get(route.removeprefix("api/heat/"))
+            if job is None:
+                raise FileNotFoundError("Analysis run not found")
+            if job.returncode == 0 and not job.cancelled and job.mode == "profile":
+                self.respond(job.source_heat())
+            else:
+                raise FileNotFoundError("Profile heat data is not ready")
         elif route.startswith(("api/jobs/", "reports/")):
             job = workspace.jobs.get(route.rsplit("/", 1)[-1])
             if job is None:

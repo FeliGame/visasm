@@ -116,6 +116,8 @@ h2 { font-size: 15px; font-weight: 675; }
 .source-line { display: flex; min-width: max-content; }
 .source-line span { width: 50px; padding-right: 12px; text-align: right; color: #61738c; user-select: none; }
 .source-line code { padding-right: 18px; white-space: pre; font: inherit; tab-size: 4; }
+.source-line.has-heat { background-color: var(--source-heat); }
+.source-line.has-heat span { color: #2d3f58; }
 .workspace.expanded { grid-template-columns: 1fr; }
 .workspace.expanded #files, .workspace.expanded .setup { display: none; }
 

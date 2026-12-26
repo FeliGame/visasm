@@ -153,6 +153,9 @@ def test_workspace_compiles_source_and_runs_profile(tmp_path):
         assert result["state"] == "complete", result["output"]
         assert datetime.fromisoformat(result["updated_at"]).tzinfo == timezone.utc
         assert "VISASM Profile" in job.report.read_text()
+        heat = job.source_heat()
+        assert heat["max_count"] == 20
+        assert max(heat["files"][str(source.resolve())].values()) == 20
         assert set(project.iterdir()) == {include, source}
     finally:
         workspace.close()

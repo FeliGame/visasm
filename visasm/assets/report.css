@@ -431,7 +431,7 @@ main { flex: 1; display: flex; min-height: 0; min-width: 0; }
   width: 100%;
   padding: 0 10px 0 0;
   border: 0;
-  background: transparent;
+  background-color: transparent;
   text-align: left;
   font: inherit;
 }
@@ -439,13 +439,21 @@ main { flex: 1; display: flex; min-height: 0; min-width: 0; }
   padding: 0 8px;
   text-align: right;
   color: var(--muted);
-  background: #f7f9fc;
+  background-color: #f7f9fc;
 }
 .source-line code { padding-left: 8px; font: inherit; white-space: pre; }
 button.source-line .source-lineno { color: #225bb1; text-decoration: underline; text-underline-offset: 2px; }
-.source-line.block-mapped { background: #edf4ff; }
-button.source-line:hover, .source-line.selected { background: #dceaff; }
-.source-line.selected .source-lineno { color: #18447f; background: #dceaff; font-weight: 600; }
+.source-line.has-heat { background-color: var(--source-heat); }
+.source-line.has-heat .source-lineno { background-color: transparent; }
+.source-line.block-mapped { box-shadow: inset 3px 0 0 #5d8ed7; }
+.source-line.block-mapped:not(.has-heat) { background-color: #edf4ff; }
+button.source-line:hover { background-image: linear-gradient(#2f6feb1a, #2f6feb1a); }
+.source-line.selected {
+  background-color: var(--source-heat, #dceaff);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.source-line.selected .source-lineno { color: #18447f; background-color: transparent; font-weight: 600; }
 
 @media (max-width: 900px) {
   .stage { --panel-gap: 10px; }

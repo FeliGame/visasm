@@ -29,6 +29,8 @@ visasm serve .
 
 在浏览器打开终端打印的完整地址。服务器监听 `127.0.0.1`，默认端口为 `8765`。可传入文件浏览器的起始目录，并可从该目录继续访问整个服务器文件系统；使用 `--port 0` 可自动分配端口。
 
+Profile 运行完成后，顶部的 **Source** 页签会按该次 Profile 结果给对应源码文件着色；显示的是整个 Profile 中映射到该行的最大基本块执行次数。
+
 ## BB 热点分析
 
 ```bash
@@ -36,6 +38,8 @@ visasm profile ./demo -- 2000
 ```
 
 打开 `visasm-output/profile/demo/report.html`。**Overview** 展示热点函数和 BB 执行次数，**Call graph** 展示 BOLT 解析的直接调用和尾调用。
+
+函数视图的 **Source** 面板沿用 CFG 的对数热度色阶，为当前函数映射到的源码行着色；同一行映射多个基本块时取最大执行次数。
 
 - `--work-dir DIR` 指定插桩 ELF 和 fdata 的存放目录。默认在 `visasm-output/profile/<binary>/` 下为每次运行创建一个 `run-*` 子目录。
 - `--fdata-out FILE` 指定生成的 fdata 路径，默认文件名为 `profile.fdata`。

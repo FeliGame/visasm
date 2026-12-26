@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -17,6 +19,7 @@ SOURCE_EXTENSIONS = {".c", ".cc", ".cpp", ".cxx", ".c++", ".C", ".s", ".S"}
 HEADER_EXTENSIONS = {".h", ".hh", ".hpp", ".hxx", ".h++", ".H"}
 _CXX_EXTENSIONS = {".cc", ".cpp", ".cxx", ".c++", ".C"}
 _PREVIEW_BYTES = 256 * 1024
+_DEBUG_LOCATION_RE = re.compile(r"^(.+?):([1-9]\d*)(?::\d+)?$")
 
 
 def file_kind(path: Path) -> str:
@@ -37,6 +40,73 @@ def text_option(options: dict, name: str, default: str = "") -> str:
     return value
 
 
+def _report_payload(report: Path) -> dict:
+    text = report.read_text(encoding="utf-8")
+    marker = "const DATA = "
+    start = text.find(marker)
+    if start < 0:
+        raise ValueError("Report data is unavailable")
+    start += len(marker)
+    end = text.find(";\n</script>", start)
+    if end < 0:
+        raise ValueError("Report data is incomplete")
+    return json.loads(text[start:end])
+
+
+def _canonical_source_file(path: str, source_files: dict) -> str:
+    if path in source_files:
+        return str(Path(path).resolve())
+    candidate = Path(path)
+    if candidate.is_absolute():
+        try:
+            return str(candidate.resolve(strict=True))
+        except (OSError, RuntimeError):
+            return str(candidate)
+    parts = candidate.parts
+    matches = {
+        str(Path(item).resolve())
+        for item in source_files
+        if len(Path(item).parts) >= len(parts) and Path(item).parts[-len(parts):] == parts
+    }
+    return matches.pop() if len(matches) == 1 else path
+
+
+def build_source_heat(report: Path) -> dict:
+    """Extract profile heat per source file and line from an HTML report."""
+    payload = _report_payload(report)
+    if payload.get("timeline") is not None or not payload.get("profile"):
+        return {"files": {}, "max_count": 1}
+
+    source_files = payload.get("source_files") or {}
+    instruction_files = payload.get("instruction_files") or {}
+    files: dict[str, dict[int, int]] = {}
+    max_count = 1
+    for function in payload.get("functions") or []:
+        max_count = max(max_count, int(function.get("exec_count") or 0))
+        for block in function.get("blocks") or []:
+            count = block.get("count")
+            if isinstance(count, (int, float)) and not isinstance(count, bool):
+                count = int(count)
+                max_count = max(max_count, count)
+            else:
+                count = None
+            for inst in block.get("insts") or []:
+                if count is None:
+                    continue
+                match = _DEBUG_LOCATION_RE.fullmatch(inst.get("debug") or "")
+                if not match:
+                    continue
+                raw_file, line_text = match.groups()
+                file = instruction_files.get(str(inst.get("addr")), raw_file)
+                file = _canonical_source_file(file, source_files)
+                counts = files.setdefault(file, {})
+                line = int(line_text)
+                previous = counts.get(line)
+                if previous is None or count > previous:
+                    counts[line] = count
+    return {"files": files, "max_count": max_count}
+
+
 class AnalysisJob:
     def __init__(self, directory: Path, cwd: Path, commands: list[list[str]], mode: str):
         self.id = uuid4().hex
@@ -52,6 +122,7 @@ class AnalysisJob:
         self.cancelled = False
         self.returncode = None
         self.updated_at = None
+        self._source_heat = None
         self.worker = Thread(target=self.run, daemon=True)
 
     def run(self) -> None:
@@ -124,6 +195,19 @@ class AnalysisJob:
             "mode": self.mode,
             "updated_at": updated_at,
         }
+
+    def source_heat(self) -> dict:
+        if self.mode != "profile" or self.returncode != 0 or self.cancelled:
+            raise ValueError("Profile heat data is not ready")
+        with self.lock:
+            cached = self._source_heat
+        if cached is not None:
+            return cached
+        heat = build_source_heat(self.report)
+        with self.lock:
+            if self._source_heat is None:
+                self._source_heat = heat
+            return self._source_heat
 
 
 class Workspace:

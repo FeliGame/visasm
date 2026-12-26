@@ -15,6 +15,8 @@
   }
   const cfgCountLog = Math.log1p(cfgCountMax);
   const timeline = DATA.timeline;
+  const sourceHeatEnabled = !timeline && Boolean(DATA.profile);
+  const SOURCE_HEAT_ALPHA = 0.62;
 
   let query = "";
   let sortKey = "flow";
@@ -54,15 +56,17 @@
     [0.72, [245, 172, 68]],
     [1.0, [225, 62, 50]],
   ];
-  function heat(t) {
-    if (!(t > 0)) return "#e9eef5";
+  function heat(t, alpha = 1) {
+    if (!(t > 0)) return alpha < 1 ? `rgba(233, 238, 245, ${alpha})` : "#e9eef5";
     let i = 1;
     while (i < STOPS.length - 1 && t > STOPS[i][0]) i++;
     const [t0, c0] = STOPS[i - 1];
     const [t1, c1] = STOPS[i];
     const u = (t - t0) / (t1 - t0);
     const c = c0.map((v, j) => Math.round(v + (c1[j] - v) * u));
-    return `rgb(${c[0]} ${c[1]} ${c[2]})`;
+    return alpha < 1
+      ? `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${alpha})`
+      : `rgb(${c[0]} ${c[1]} ${c[2]})`;
   }
   // ------------------------------------------------------------- sidebar
   const flowOrder = FUNCS.slice().sort((a, b) => b.flow - a.flow);
@@ -410,6 +414,7 @@
     file: null,
     renderedFile: undefined,
     fileFunction: -1,
+    heatFunction: -1,
     blockLocations: [],
     activeInstruction: null,
   };
@@ -422,6 +427,7 @@
     const symbols = new Map();
     const sourceLines = new Map();
     const functionSources = [];
+    const lineCounts = FUNCS.map(() => new Map());
     const blocks = FUNCS.map((fn, fnIndex) => {
       const labels = new Map();
       const sources = { instructions: new Map(), files: new Map() };
@@ -448,13 +454,24 @@
           const lines = sourceLines.get(file);
           if (!lines.has(line)) lines.set(line, []);
           lines.get(line).push(destination);
+          if (block.count !== null && block.count !== undefined) {
+            let fileCounts = lineCounts[fnIndex].get(file);
+            if (!fileCounts) {
+              fileCounts = new Map();
+              lineCounts[fnIndex].set(file, fileCounts);
+            }
+            const previous = fileCounts.get(line);
+            if (previous === undefined || block.count > previous) {
+              fileCounts.set(line, block.count);
+            }
+          }
         }
       }
       const entry = labels.get(fn.blocks.find((block) => block.entry)?.name);
       if (entry && !symbols.has(fn.raw_name)) symbols.set(fn.raw_name, entry);
       return labels;
     });
-    return { addresses, symbols, blocks, functionSources, sourceLines };
+    return { addresses, symbols, blocks, functionSources, sourceLines, lineCounts };
   }
 
   function assemblyOperand(inst, destination, token, target) {
@@ -527,6 +544,30 @@
     scroller.scrollTop = 0;
   }
 
+  function paintSourceHeat(file) {
+    const view = $("#source-scroll");
+    const counts = sourceHeatEnabled && file !== null
+      ? instructionIndex.lineCounts[current]?.get(file)
+      : null;
+    for (const row of view.querySelectorAll(".source-line[data-line]")) {
+      const line = Number(row.dataset.line);
+      const baseTitle = `Jump to assembly for line ${line}`;
+      const count = counts?.get(line);
+      row.classList.remove("has-heat");
+      row.style.removeProperty("--source-heat");
+      delete row.dataset.count;
+      if (count === undefined) {
+        row.title = baseTitle;
+        continue;
+      }
+      const level = count > 0 ? Math.log1p(count) / cfgCountLog : 0;
+      row.classList.add("has-heat");
+      row.style.setProperty("--source-heat", heat(level, SOURCE_HEAT_ALPHA));
+      row.dataset.count = String(count);
+      row.title = `${fmt(count)} ${count === 1 ? "execution" : "executions"} · ${baseTitle}`;
+    }
+  }
+
   function renderSource(scroll) {
     if (sourcePanel.container.hidden || sourcePanel.body.hidden || !instructionIndex) return;
     const { file, blockLocations, activeInstruction } = sourceView;
@@ -552,6 +593,7 @@
     if (file !== sourceView.renderedFile) {
       renderSourceFile(file);
       sourceView.renderedFile = file;
+      sourceView.heatFunction = -1;
       scroll = true;
     }
 
@@ -565,6 +607,10 @@
     const activeLine = active?.file === file ? active.line : undefined;
     const row = rowFor(activeLine);
     row?.classList.add("selected");
+    if (sourceView.heatFunction !== current) {
+      paintSourceHeat(file);
+      sourceView.heatFunction = current;
+    }
 
     const chooser = $("#source-target");
     const targets = instructionIndex.sourceLines.get(file)?.get(activeLine) ?? [];

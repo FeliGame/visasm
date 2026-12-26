@@ -19,9 +19,28 @@ const runOutputs = new Map();
 const selected = new Map();
 let folder = ".", parent = null;
 let preview = null, previewRequest = 0, browseRequest = 0;
+let profileHeat = null, profileHeatRequest = 0;
 let viewer = "profile", outputMode = "profile";
 let sourceAvailable = true;
 let consoleView = "terminal";
+
+const HEAT_STOPS = [
+  [0.0, [226, 234, 244]],
+  [0.38, [122, 170, 230]],
+  [0.72, [245, 172, 68]],
+  [1.0, [225, 62, 50]],
+];
+
+function sourceHeatColor(level) {
+  if (!(level > 0)) return "rgba(233, 238, 245, 0.62)";
+  let index = 1;
+  while (index < HEAT_STOPS.length - 1 && level > HEAT_STOPS[index][0]) index++;
+  const [t0, c0] = HEAT_STOPS[index - 1];
+  const [t1, c1] = HEAT_STOPS[index];
+  const progress = (level - t0) / (t1 - t0);
+  const color = c0.map((value, channel) => Math.round(value + (c1[channel] - value) * progress));
+  return `rgba(${color[0]}, ${color[1]}, ${color[2]}, 0.62)`;
+}
 
 async function request(path, data) {
   const options = data === undefined ? {} : {
@@ -115,6 +134,25 @@ async function browse(path = ".") {
 
 const isTextSource = (entry) => entry.kind === "source" || entry.kind === "header";
 
+function paintSourceHeat() {
+  const view = byId("source-view");
+  const fileHeat = preview ? profileHeat?.files?.[preview.path] : null;
+  const hotLog = Math.log1p(Math.max(1, Number(profileHeat?.max_count) || 1));
+  for (const row of view.querySelectorAll(".source-line[data-line]")) {
+    const count = fileHeat?.[row.dataset.line];
+    row.classList.remove("has-heat");
+    row.style.removeProperty("--source-heat");
+    row.removeAttribute("title");
+    delete row.dataset.count;
+    if (count === undefined) continue;
+    const level = count > 0 ? Math.log1p(count) / hotLog : 0;
+    row.classList.add("has-heat");
+    row.style.setProperty("--source-heat", sourceHeatColor(level));
+    row.dataset.count = String(count);
+    row.title = `${Number(count).toLocaleString()} ${count === 1 ? "execution" : "executions"}`;
+  }
+}
+
 async function showFile(entry, reveal = true) {
   const version = ++previewRequest;
   try {
@@ -133,6 +171,7 @@ async function showFile(entry, reveal = true) {
         const number = document.createElement("span");
         const code = document.createElement("code");
         row.className = "source-line";
+        row.dataset.line = String(index + 1);
         number.textContent = index + 1;
         code.textContent = line;
         row.append(number, code);
@@ -145,6 +184,7 @@ async function showFile(entry, reveal = true) {
       }
     }
     view.replaceChildren(fragment);
+    paintSourceHeat();
     view.scrollTop = 0;
     const revealSource = sourceAvailable && (reveal || viewer === "source");
     if (revealSource && narrow.matches) setFilesOpen(false);
@@ -218,6 +258,7 @@ function setViewer(next) {
   const showReport = Boolean(report);
   for (const tab of viewerTabs) tab.setAttribute("aria-pressed", tab.dataset.view === next);
   byId("source-view").hidden = !showSource;
+  if (showSource) paintSourceHeat();
   for (const name of Object.keys(frames)) frames[name].hidden = !showReport || name !== next;
   byId("empty-view").hidden = showSource || showReport;
   byId("empty-title").textContent = next === "source" ? "No file selected" : "No " + modeLabel(next) + " report";
@@ -246,6 +287,18 @@ function showRunOutput(mode) {
   output.scrollTop = output.scrollHeight;
 }
 
+async function loadProfileHeat(jobId) {
+  const version = ++profileHeatRequest;
+  try {
+    const data = await request("api/heat/" + jobId);
+    if (version !== profileHeatRequest) return;
+    profileHeat = data;
+    paintSourceHeat();
+  } catch (error) {
+    if (version === profileHeatRequest) status(error.message, true);
+  }
+}
+
 async function monitorRun(run) {
   try {
     const result = await request("api/jobs/" + run.id + "?offset=" + run.offset);
@@ -268,6 +321,7 @@ async function monitorRun(run) {
       reports[run.mode] = { url, updatedAt: result.updated_at };
       frames[run.mode].src = url;
       if (viewer === run.mode) setViewer(run.mode);
+      if (run.mode === "profile") loadProfileHeat(run.id);
       if (!byId("job-status").classList.contains("error")) showRunningJobs();
     } else {
       status(modeLabel(run.mode) + (result.state === "cancelled" ? " stopped" : " failed"), result.state === "failed");
@@ -286,6 +340,11 @@ form.addEventListener("submit", async (event) => {
   const options = Object.fromEntries(new FormData(form));
   if (!options.cwd.trim()) delete options.cwd;
   const run = { mode, id: null, offset: 0 };
+  if (mode === "profile") {
+    profileHeat = null;
+    profileHeatRequest++;
+    paintSourceHeat();
+  }
   jobs.set(mode, run);
   renderInputs();
   showRunningJobs();
