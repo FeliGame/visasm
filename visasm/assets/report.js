@@ -234,25 +234,30 @@
       const tr = document.createElement("tr");
       const index = functionIndices.get(fn);
       const id = fn.raw_name || fn.display || String(index);
-      const checked = perciSelected.has(id);
+      const selectable = Boolean(sourceAvailability.get(fn));
+      const checked = selectable && perciSelected.has(id);
       tr.dataset.function = index;
       tr.classList.toggle("perci-selected", checked);
       tr.innerHTML =
-        `<td class="select-col"><input type="checkbox" class="function-select" ` +
-        `data-function-id="${esc(id)}" aria-label="Select ${esc(fn.display)}"${checked ? " checked" : ""}></td>` +
+        `<td class="select-col">${selectable
+          ? `<input type="checkbox" class="function-select" ` +
+            `data-function-id="${esc(id)}" aria-label="Select ${esc(fn.display)}"${checked ? " checked" : ""}>`
+          : ""}</td>` +
         `<td class="fname"><button type="button" title="${esc(fn.display)}">${esc(short(fn.display, 70))}</button></td>` +
         `<td class="num">${fmt(fn.flow)}</td>` +
         `<td class="num">${fmt(fn.exec_count)}</td>` +
         `<td class="num">${fn.bb_count}</td>`;
       const checkbox = tr.querySelector(".function-select");
-      checkbox.addEventListener("click", (event) => event.stopPropagation());
-      checkbox.addEventListener("change", () => {
-        if (checkbox.checked) perciSelected.add(id);
-        else perciSelected.delete(id);
-        tr.classList.toggle("perci-selected", checkbox.checked);
-        $("#perci-note").hidden = true;
-        updatePerciControls();
-      });
+      if (checkbox) {
+        checkbox.addEventListener("click", (event) => event.stopPropagation());
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) perciSelected.add(id);
+          else perciSelected.delete(id);
+          tr.classList.toggle("perci-selected", checkbox.checked);
+          $("#perci-note").hidden = true;
+          updatePerciControls();
+        });
+      }
       tr.addEventListener("click", (event) => {
         if (event.target.closest("input")) return;
         showFunction(index);
@@ -279,12 +284,13 @@
     const count = perciSelected.size;
     actions.hidden = count === 0;
     $("#perci-selected").textContent = `${count} ${count === 1 ? "function" : "functions"} selected`;
-    const selectedVisible = overviewItems.filter((fn) =>
+    const eligible = overviewItems.filter((fn) => sourceAvailability.get(fn));
+    const selectedVisible = eligible.filter((fn) =>
       perciSelected.has(fn.raw_name || fn.display)
     ).length;
-    selectAll.checked = overviewItems.length > 0 && selectedVisible === overviewItems.length;
-    selectAll.indeterminate = selectedVisible > 0 && selectedVisible < overviewItems.length;
-    selectAll.disabled = overviewItems.length === 0;
+    selectAll.checked = eligible.length > 0 && selectedVisible === eligible.length;
+    selectAll.indeterminate = selectedVisible > 0 && selectedVisible < eligible.length;
+    selectAll.disabled = eligible.length === 0;
     button.disabled = count === 0;
   }
 
@@ -1989,7 +1995,7 @@
     const checked = e.target.checked;
     for (const fn of overviewItems) {
       const id = fn.raw_name || fn.display || "";
-      if (checked) perciSelected.add(id);
+      if (checked && sourceAvailability.get(fn)) perciSelected.add(id);
       else perciSelected.delete(id);
     }
     $("#perci-note").hidden = true;

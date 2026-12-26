@@ -72,7 +72,7 @@ export PATH="$HOME/bolt-build/bin:$PATH"
 
 ## Perci-Tuner 集成
 
-`visasm serve` 的 Profile 报告 **Overview** 支持勾选多个函数。点击 **Generate config for Perci-Tuner** 会打开独立的 Perci-Tuner 标签页；页面以单选形式提供 `PEDD`、`DD`、`HIDD`、`RDD`、`RDD_fast`，并展开误差阈值、重复次数、超时、计时模式、搜索精度范围及高级开关。误差阈值为必填项，点击编辑器标签栏右侧的 **Search** 后实时执行；搜索状态和完成时间显示在标签栏，日志输出到底部 **Run output**。
+`visasm serve` 的 Profile 报告 **Overview** 支持勾选多个函数。点击 **Run Perci-Tuner** 会打开独立的 Perci-Tuner 标签页；页面以单选形式提供 `PEDD`、`DD`、`HIDD`、`RDD`、`RDD_fast`，并展开误差阈值、重复次数、超时、计时模式、搜索精度范围及高级开关。误差阈值为必填项，点击编辑器标签栏右侧的 **Search** 后实时执行；搜索状态和完成时间显示在标签栏，日志输出到底部 **Run output**。
 
 默认从 `~/perci-tuner` 查找 Perci-Tuner，也可用 `PERCI_TUNER` 指向已有目录。HIDD 会自动执行 HiFPTuner 预处理；Perci-Tuner 相关后端和页面资源位于 `visasm/perci/`。
 
