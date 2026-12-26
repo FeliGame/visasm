@@ -89,6 +89,13 @@
           <div class="viewer-bar">
             <div class="viewer-tabs" id="editor-tabs" role="tablist" aria-label="Editor tabs"></div>
             <span id="viewer-name"></span>
+            <div class="perci-toolbar" id="perci-toolbar" hidden>
+              <span class="perci-toolbar-status" id="perci-toolbar-status" role="status" hidden></span>
+              <button class="perci-search-button" id="perci-search" type="button" disabled>
+                <span class="perci-search-spinner" aria-hidden="true"></span>
+                <span id="perci-search-label">Search</span>
+              </button>
+            </div>
             <time id="report-updated" hidden></time>
             <a class="quiet editor-action" id="export-report" download hidden>Download HTML</a>
           </div>
@@ -98,6 +105,7 @@
           </div>
           <div class="source-view" id="source-view" hidden></div>
           <div class="report-views" id="report-views" hidden></div>
+          <div class="perci-views" id="perci-views" hidden></div>
         </section>
       </main>
 

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VISASM Perci-Tuner</title>
+  <link rel="stylesheet" href="/perci/perci.css">
+  <script defer src="/perci/perci.js"></script>
+</head>
+<body>
+  <main class="perci-main">
+    <header class="perci-heading">
+      <div>
+        <h1>Perci-Tuner search</h1>
+        <p id="profile-context">Loading Profile context…</p>
+      </div>
+    </header>
+    <p id="context-error" class="context-error" role="alert" hidden></p>
+
+    <form id="perci-form" novalidate>
+      <section class="setting-row" aria-labelledby="target-title">
+        <div class="setting-copy">
+          <h2 id="target-title">Selected functions</h2>
+          <p>Only these functions are included in the generated Perci-Tuner config.</p>
+        </div>
+        <div class="setting-control">
+          <span id="function-count" class="section-meta"></span>
+          <div id="selected-functions" class="function-chips"></div>
+        </div>
+      </section>
+
+      <section class="setting-row" aria-labelledby="algorithm-title">
+        <div class="setting-copy">
+          <h2 id="algorithm-title">Search algorithm</h2>
+          <p>Choose one algorithm. HIDD runs HiFPTuner preprocessing automatically.</p>
+        </div>
+        <div class="setting-control">
+          <fieldset class="algorithm-group" id="algorithms">
+            <legend class="visually-hidden">Search algorithm</legend>
+            <label class="algorithm-option" title="Partitioned delta debugging">
+              <input type="radio" name="algorithm" value="PEDD">
+              <span>PEDD</span>
+            </label>
+            <label class="algorithm-option" title="Delta debugging">
+              <input type="radio" name="algorithm" value="DD" checked>
+              <span>DD</span>
+            </label>
+            <label class="algorithm-option" title="Hierarchical delta debugging">
+              <input type="radio" name="algorithm" value="HIDD">
+              <span>HIDD</span>
+            </label>
+            <label class="algorithm-option" title="Reordered delta debugging">
+              <input type="radio" name="algorithm" value="RDD">
+              <span>RDD</span>
+            </label>
+            <label class="algorithm-option" title="Reordered delta debugging with fast complement pruning">
+              <input type="radio" name="algorithm" value="RDD_fast">
+              <span>RDD_fast</span>
+            </label>
+          </fieldset>
+        </div>
+      </section>
+
+      <div class="settings-heading">
+        <h2>Search parameters</h2>
+        <span>Values are passed directly to Perci-Tuner.</span>
+      </div>
+
+      <section class="setting-row" aria-labelledby="threshold-label">
+        <div class="setting-copy">
+          <label id="threshold-label" for="threshold">
+            Error threshold <span class="required-badge">Required</span>
+          </label>
+          <p>Maximum relative error allowed during precision search, for example <code>1e-6</code>.</p>
+        </div>
+        <div class="setting-control">
+          <input id="threshold" name="threshold" type="text" inputmode="decimal"
+                 autocomplete="off" spellcheck="false" placeholder="e.g. 1e-6" required>
+        </div>
+      </section>
+
+      <section class="setting-row" aria-label="Execution parameters">
+        <div class="setting-copy">
+          <h2>Execution</h2>
+          <p>Controls repeated measurements, timeouts, and how runtime is measured.</p>
+        </div>
+        <div class="setting-control field-grid">
+          <label>
+            <span>Repeat count</span>
+            <input id="repeat" name="repeat" type="number" min="1" step="1" value="1" required>
+          </label>
+          <label>
+            <span>Timeout multiplier</span>
+            <input id="timeout" name="timeout" type="number" min="0.01" step="0.1" value="1.5" required>
+          </label>
+          <label>
+            <span>Time mode</span>
+            <select id="time-mode" name="time_mode">
+              <option value="program">program</option>
+              <option value="kernel">kernel</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section class="setting-row" aria-labelledby="range-title">
+        <div class="setting-copy">
+          <h2 id="range-title">Search precision range</h2>
+          <p>Select at least one target representation width.</p>
+        </div>
+        <div class="setting-control">
+          <fieldset class="range-group" id="search-range">
+            <legend class="visually-hidden">Search precision range</legend>
+            <label><input type="checkbox" name="search_range" value="128" checked><span>128-bit</span></label>
+            <label><input type="checkbox" name="search_range" value="64" checked><span>64-bit</span></label>
+            <label><input type="checkbox" name="search_range" value="32" checked><span>32-bit</span></label>
+            <label><input type="checkbox" name="search_range" value="16" checked><span>16-bit</span></label>
+          </fieldset>
+          <p class="field-error" id="range-error" hidden>Select at least one precision width.</p>
+        </div>
+      </section>
+
+      <section class="setting-row" aria-labelledby="behavior-title">
+        <div class="setting-copy">
+          <h2 id="behavior-title">Advanced behavior</h2>
+          <p>Optional Perci-Tuner search and lowering controls.</p>
+        </div>
+        <div class="setting-control toggle-list">
+          <label class="toggle-option">
+            <input id="fp128-to-dd" name="fp128_to_dd" type="checkbox">
+            <span>
+              <strong>FP128 → double-double</strong>
+              <small>Treat FP128 values as double-double during lowering.</small>
+            </span>
+          </label>
+          <label class="toggle-option" id="mix-binop-option">
+            <input id="mix-binop" name="mix_binop" type="checkbox" checked>
+            <span>
+              <strong>Mixed double / double-double operations</strong>
+              <small>Available when FP128 → double-double is enabled.</small>
+            </span>
+          </label>
+          <label class="toggle-option">
+            <input id="mxp" name="mxp" type="checkbox">
+            <span>
+              <strong>MXP mode</strong>
+              <small>Only scan pragma precision regions and <code>__autofp</code> variables.</small>
+            </span>
+          </label>
+          <label class="toggle-option">
+            <input id="shuffled" name="shuffled" type="checkbox">
+            <span>
+              <strong>Shuffle change set</strong>
+              <small>Randomize the order of candidates before search.</small>
+            </span>
+          </label>
+          <label class="toggle-option" id="refresh-preprocess-option">
+            <input id="refresh-preprocess" name="refresh_preprocess" type="checkbox">
+            <span>
+              <strong>Refresh RDD preprocessing</strong>
+              <small>Available for RDD and RDD_fast.</small>
+            </span>
+          </label>
+        </div>
+      </section>
+    </form>
+
+    <p class="output-note">Search output is streamed to the workspace <strong>Run output</strong> panel.</p>
+  </main>
+</body>
+</html>

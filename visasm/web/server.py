@@ -13,16 +13,23 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
+from ..perci.service import start_perci_job
 from .workspace import Workspace, text_option
 
 
 _ASSETS = Path(__file__).with_name("assets")
+_PERCI_ASSETS = Path(__file__).resolve().parent.parent / "perci" / "assets"
 _CONTENT_TYPES = {
     "index.html": "text/html; charset=utf-8",
     "workspace.css": "text/css; charset=utf-8",
     "workspace.js": "text/javascript; charset=utf-8",
     "xterm.css": "text/css; charset=utf-8",
     "xterm.js": "text/javascript; charset=utf-8",
+}
+_PERCI_CONTENT_TYPES = {
+    "index.html": "text/html; charset=utf-8",
+    "perci.css": "text/css; charset=utf-8",
+    "perci.js": "text/javascript; charset=utf-8",
 }
 _WORKSPACE_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -31,6 +38,10 @@ _WORKSPACE_POLICY = (
 _REPORT_POLICY = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     "object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+)
+_PERCI_PAGE_POLICY = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; "
+    "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
 )
 
 
@@ -98,6 +109,17 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
 
     def read_route(self, route: str, query: dict) -> None:
         workspace = self.server.workspace
+        if route in ("perci", "perci/"):
+            data = (_PERCI_ASSETS / "index.html").read_bytes()
+            self.headers_for("text/html; charset=utf-8", len(data), policy=_PERCI_PAGE_POLICY)
+            self.wfile.write(data)
+            return
+        if route.startswith("perci/") and route.rsplit("/", 1)[-1] in _PERCI_CONTENT_TYPES:
+            name = route.rsplit("/", 1)[-1]
+            data = (_PERCI_ASSETS / name).read_bytes()
+            self.headers_for(_PERCI_CONTENT_TYPES[name], len(data), policy=_PERCI_PAGE_POLICY)
+            self.wfile.write(data)
+            return
         if route in ("", *_CONTENT_TYPES):
             name = route or "index.html"
             data = (_ASSETS / name).read_bytes()
@@ -125,13 +147,18 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 self.respond(job.source_heat())
             else:
                 raise FileNotFoundError("Profile heat data is not ready")
+        elif route.startswith("api/perci/jobs/"):
+            job = workspace.jobs.get(route.rsplit("/", 1)[-1])
+            if job is None or job.mode != "perci":
+                raise FileNotFoundError("Perci-Tuner run not found")
+            self.respond(job.poll(self.offset(query)))
         elif route.startswith(("api/jobs/", "reports/")):
             job = workspace.jobs.get(route.rsplit("/", 1)[-1])
             if job is None:
                 raise FileNotFoundError("Analysis run not found")
             if route.startswith("api/jobs/"):
                 self.respond(job.poll(self.offset(query)))
-            elif job.returncode == 0 and not job.cancelled:
+            elif job.report is not None and job.returncode == 0 and not job.cancelled:
                 with job.report.open("rb") as report:
                     filename = f"visasm-{job.mode}.html" if "download" in query else None
                     self.headers_for("text/html; charset=utf-8", job.report.stat().st_size,
@@ -169,7 +196,15 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
 
     def write_route(self, route: str, options: dict) -> None:
         workspace = self.server.workspace
-        if route == "api/jobs":
+        if route == "api/perci/jobs":
+            self.respond({"id": start_perci_job(workspace, options).id}, HTTPStatus.ACCEPTED)
+        elif route.startswith("api/perci/jobs/") and route.endswith("/cancel"):
+            job = workspace.jobs.get(route.split("/")[-2])
+            if job is None or job.mode != "perci":
+                raise FileNotFoundError("Perci-Tuner run not found")
+            job.cancel()
+            self.respond({})
+        elif route == "api/jobs":
             self.respond({"id": workspace.start(options).id}, HTTPStatus.ACCEPTED)
         elif route.startswith("api/jobs/") and route.endswith("/cancel"):
             job = workspace.jobs.get(route.split("/")[-2])

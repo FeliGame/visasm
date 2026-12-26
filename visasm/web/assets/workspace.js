@@ -444,6 +444,7 @@ function renderSourceContent(tab) {
 function updateEditorChrome(tab = activeTab()) {
   const showSource = tab?.kind === "source";
   const showReport = tab?.kind === "report";
+  const showPerci = tab?.kind === "perci";
   const name = byId("viewer-name");
   name.textContent = showSource ? tab.source.path : "";
   name.title = name.textContent;
@@ -459,6 +460,47 @@ function updateEditorChrome(tab = activeTab()) {
   download.hidden = !showReport;
   if (showReport) download.href = tab.report.url + "?download=1";
 
+  byId("perci-toolbar").hidden = !showPerci;
+  if (showPerci) renderPerciToolbar(tab);
+}
+
+function renderPerciToolbar(tab) {
+  const state = tab.perciState || {};
+  const button = byId("perci-search");
+  const label = byId("perci-search-label");
+  const statusLabel = byId("perci-toolbar-status");
+  const running = Boolean(state.running);
+  button.disabled = !state.ready || running;
+  button.classList.toggle("running", running);
+  button.setAttribute("aria-busy", String(running));
+  label.textContent = running ? "Searching" : "Search";
+  button.title = running
+    ? `Perci-Tuner ${state.algorithm || "search"} is running`
+    : state.ready
+      ? "Start Perci-Tuner search"
+      : "Enter a valid required error threshold before searching";
+  button.setAttribute("aria-label", button.title);
+
+  statusLabel.className = "perci-toolbar-status";
+  statusLabel.hidden = true;
+  statusLabel.textContent = "";
+  statusLabel.removeAttribute("title");
+  if (state.state === "complete" && state.finishedAt) {
+    const formatted = formatRecordTime(state.finishedAt) || state.finishedAt;
+    statusLabel.textContent = `Complete · ${formatted}`;
+    statusLabel.title = `Perci-Tuner search completed at ${state.finishedAt}`;
+    statusLabel.classList.add("complete");
+    statusLabel.hidden = false;
+  } else if (state.state === "failed") {
+    statusLabel.textContent = "Failed";
+    statusLabel.title = state.message || "Perci-Tuner search failed";
+    statusLabel.classList.add("failed");
+    statusLabel.hidden = false;
+  } else if (state.state === "cancelled") {
+    statusLabel.textContent = "Stopped";
+    statusLabel.title = state.message || "Perci-Tuner search was stopped";
+    statusLabel.hidden = false;
+  }
 }
 
 function activateTab(id) {
@@ -475,9 +517,12 @@ function activateTab(id) {
   preview = next?.kind === "source" ? next.source : null;
   byId("source-view").hidden = next?.kind !== "source";
   byId("report-views").hidden = next?.kind !== "report";
+  byId("perci-views").hidden = next?.kind !== "perci";
   byId("empty-view").hidden = Boolean(next);
   for (const tab of editorTabs.values()) {
-    if (tab.kind === "report") tab.frame.hidden = tab.id !== activeTabId;
+    if (tab.kind === "report" || tab.kind === "perci") {
+      tab.frame.hidden = tab.id !== activeTabId;
+    }
   }
   if (next?.kind === "source") renderSourceContent(next);
   if (!next) byId("empty-title").textContent = "Open a file or run Profile";
@@ -491,7 +536,7 @@ function closeEditorTab(id) {
   if (!tab) return;
   const index = tabOrder.indexOf(id);
   const wasActive = activeTabId === id;
-  if (tab.kind === "report") tab.frame.remove();
+  if (tab.kind === "report" || tab.kind === "perci") tab.frame.remove();
   editorTabs.delete(id);
   if (index >= 0) tabOrder.splice(index, 1);
   if (!wasActive) {
@@ -519,12 +564,67 @@ function openReportTab(run, result) {
     kind: "report",
     title: run.title,
     tooltip: updated ? `${run.title} · ${reportDate.format(new Date(updated))}` : run.title,
+    reportId: run.id,
     report: { url, updatedAt: updated },
     frame,
   };
   editorTabs.set(id, tab);
   tabOrder.push(id);
   return tab;
+}
+
+function stableHash(value) {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index++) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function openPerciTab(reportTab, functions) {
+  const reportId = reportTab.reportId || reportTab.id.replace(/^report:/, "");
+  if (!reportId || !functions.length) return;
+  const fingerprint = stableHash(functions.slice().sort().join("\u0000"));
+  const id = `perci:${reportId}:${fingerprint}`;
+  const existing = editorTabs.get(id);
+  if (existing) {
+    activateTab(id);
+    return;
+  }
+  const profileLabel = reportTab.title.replace(/^Profile\s+/, "");
+  const title = profileLabel ? `Perci-Tuner ${profileLabel}` : "Perci-Tuner";
+  const params = new URLSearchParams({
+    report_id: reportId,
+    title: reportTab.title,
+  });
+  for (const name of functions) params.append("function", name);
+  const frame = document.createElement("iframe");
+  frame.className = "perci-frame";
+  frame.title = title;
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+  frame.hidden = true;
+  frame.src = "perci?" + params.toString();
+  byId("perci-views").appendChild(frame);
+  const tab = {
+    id,
+    kind: "perci",
+    title,
+    tooltip: `${title} · ${functions.join(", ")}`,
+    reportId,
+    frame,
+    perciState: {
+      ready: false,
+      running: false,
+      state: "idle",
+      algorithm: "",
+      finishedAt: null,
+      message: "",
+    },
+  };
+  editorTabs.set(id, tab);
+  tabOrder.push(id);
+  activateTab(id);
 }
 
 function paintSourceHeat() {
@@ -731,6 +831,19 @@ function showRunOutput() {
   output.scrollTop = output.scrollHeight;
 }
 
+function resetRunOutput() {
+  runOutput = "";
+  showRunOutput();
+}
+
+function appendRunOutput(text) {
+  if (!text) return;
+  runOutput += text;
+  const output = byId("run-output");
+  output.append(document.createTextNode(text));
+  output.scrollTop = output.scrollHeight;
+}
+
 async function loadProfileHeat(jobId, recordedAt) {
   try {
     const data = await request("api/heat/" + jobId);
@@ -758,12 +871,7 @@ async function monitorRun(run) {
   try {
     const result = await request("api/jobs/" + run.id + "?offset=" + run.offset);
     run.offset = result.offset;
-    const output = byId("run-output");
-    if (result.output) {
-      runOutput += result.output;
-      output.append(document.createTextNode(result.output));
-      output.scrollTop = output.scrollHeight;
-    }
+    appendRunOutput(result.output);
     if (result.state === "running" || result.output) {
       setTimeout(() => monitorRun(run), 150);
       return;
@@ -786,9 +894,91 @@ async function monitorRun(run) {
   renderInputs();
 }
 
+function perciTabForSource(source) {
+  for (const tab of editorTabs.values()) {
+    if (tab.kind === "perci" && tab.frame.contentWindow === source) return tab;
+  }
+  return null;
+}
+
+window.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || typeof data !== "object" || typeof data.type !== "string") return;
+  if (!data.type.startsWith("visasm:perci-")) return;
+
+  if (data.type === "visasm:perci-open") {
+    const reportId = typeof data.reportId === "string" ? data.reportId : "";
+    const reportTab = reportId ? editorTabs.get("report:" + reportId) : null;
+    if (
+      !reportTab
+      || reportTab.kind !== "report"
+      || reportTab.frame.contentWindow !== event.source
+    ) return;
+    const functions = Array.isArray(data.functions)
+      ? [...new Set(data.functions.filter((item) => typeof item === "string" && item))]
+      : [];
+    if (!functions.length) {
+      reportTab.frame.contentWindow.postMessage({
+        type: "visasm:perci-error",
+        message: "Select at least one function to open Perci-Tuner",
+      }, "*");
+      return;
+    }
+    openPerciTab(reportTab, functions);
+    return;
+  }
+
+  if (event.origin !== window.location.origin) return;
+  const tab = perciTabForSource(event.source);
+  if (!tab) return;
+  const state = tab.perciState;
+
+  if (data.type === "visasm:perci-control") {
+    state.ready = data.ready === true;
+    state.algorithm = typeof data.algorithm === "string" ? data.algorithm : "";
+    if (activeTabId === tab.id) renderPerciToolbar(tab);
+  } else if (data.type === "visasm:perci-run-state") {
+    const nextState = ["running", "complete", "failed", "cancelled"].includes(data.state)
+      ? data.state
+      : "";
+    if (!nextState) return;
+    state.running = nextState === "running";
+    state.state = nextState;
+    if (typeof data.algorithm === "string") state.algorithm = data.algorithm;
+    state.message = typeof data.message === "string" ? data.message : "";
+    state.finishedAt = nextState === "running"
+      ? null
+      : (typeof data.timestamp === "string" && data.timestamp
+          ? data.timestamp
+          : new Date().toISOString());
+    if (nextState === "running") {
+      status(`Searching Perci-Tuner${state.algorithm ? ` (${state.algorithm})` : ""}…`);
+    } else if (nextState === "complete") {
+      status("Perci-Tuner search complete");
+    } else {
+      status(
+        "Perci-Tuner search" + (nextState === "cancelled" ? " stopped" : " failed"),
+        nextState === "failed"
+      );
+    }
+    if (activeTabId === tab.id) renderPerciToolbar(tab);
+  } else if (data.type === "visasm:perci-output-reset") {
+    resetRunOutput();
+    setConsole(true, "output");
+  } else if (data.type === "visasm:perci-output") {
+    if (typeof data.text === "string") {
+      appendRunOutput(data.text);
+      setConsole(true, "output");
+    }
+  }
+});
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (jobs.has("profile") || ![...selected.values()].some((entry) => entry.kind !== "header")) return;
+  if (
+    jobs.has("profile")
+    || ![...selected.values()].some((entry) => entry.kind !== "header")
+  ) return;
   const options = Object.fromEntries(new FormData(form));
   const inputs = [...selected.values()];
   const sourceNames = inputs.filter((entry) => entry.kind === "source").map((entry) => entry.name);
@@ -804,8 +994,7 @@ form.addEventListener("submit", async (event) => {
   syncSourceTabStatuses(false);
   renderInputs();
   showRunningJobs();
-  runOutput = "";
-  showRunOutput();
+  resetRunOutput();
   setConsole(true, "output");
   try {
     const result = await request("api/jobs", {
@@ -944,6 +1133,18 @@ byId("toggle-console").addEventListener("click", () => {
 });
 byId("show-terminal").addEventListener("click", () => setConsole(true, "terminal"));
 byId("show-output").addEventListener("click", () => setConsole(true, "output"));
+byId("perci-search").addEventListener("click", () => {
+  const tab = activeTab();
+  if (
+    tab?.kind !== "perci"
+    || !tab.perciState?.ready
+    || tab.perciState.running
+  ) return;
+  tab.frame.contentWindow?.postMessage(
+    { type: "visasm:perci-search" },
+    window.location.origin
+  );
+});
 byId("source-view").addEventListener("mouseover", (event) => {
   highlightSourceHeatGroup(event.target.closest(".source-line.has-heat"));
 });

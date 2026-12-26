@@ -147,15 +147,25 @@ def build_source_heat(report: Path) -> dict:
 
 
 class AnalysisJob:
-    def __init__(self, directory: Path, cwd: Path, commands: list[list[str]], mode: str):
+    def __init__(
+        self,
+        directory: Path,
+        cwd: Path,
+        commands: list[list[str]],
+        mode: str,
+        *,
+        expect_report: bool = True,
+    ):
         self.id = uuid4().hex
         self.directory = directory / self.id
         self.directory.mkdir()
-        self.report = self.directory / "report.html"
+        self.report = self.directory / "report.html" if expect_report else None
         self.log = self.directory / "output.log"
         self.cwd = cwd
         self.commands = commands
         self.mode = mode
+        self.metadata: dict = {}
+        self.extra_env: dict[str, str] = {}
         self.lock = Lock()
         self.process = None
         self.cancelled = False
@@ -165,7 +175,7 @@ class AnalysisJob:
         self.worker = Thread(target=self.run, daemon=True)
 
     def run(self) -> None:
-        env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", **self.extra_env}
         package_parent = str(Path(__file__).resolve().parents[2])
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [package_parent, env.get("PYTHONPATH")]))
         code = 0
@@ -187,7 +197,12 @@ class AnalysisJob:
                 code = self.process.wait()
                 if code:
                     break
-            if not self.cancelled and not code and not self.report.is_file():
+            if (
+                not self.cancelled
+                and not code
+                and self.report is not None
+                and not self.report.is_file()
+            ):
                 log.write(b"Analysis did not produce a report.\n")
                 code = 1
         with self.lock:
@@ -227,13 +242,16 @@ class AnalysisJob:
                 data = log.read(65536)
                 output = data.decode("utf-8", errors="replace")
                 offset = log.tell()
-        return {
+        result = {
             "offset": offset,
             "output": output,
             "state": "running" if code is None else "cancelled" if cancelled else "failed" if code else "complete",
             "mode": self.mode,
             "updated_at": updated_at,
         }
+        if self.metadata:
+            result["metadata"] = dict(self.metadata)
+        return result
 
     def source_heat(self) -> dict:
         if self.mode != "profile" or self.returncode != 0 or self.cancelled:
@@ -357,6 +375,19 @@ class Workspace:
             ])
         cli.extend(["--work-dir", str(job.directory / "profile")])
         commands.append([*cli, "--output", str(job.report), str(binary), "--", *args])
+        job.metadata = {
+            "sources": [str(path) for path in sources],
+            "headers": [
+                str(path) for path, kind in zip(files, kinds) if kind == "header"
+            ],
+            "header_dirs": [str(path) for path in header_dirs],
+            "compiler": list(compiler) if compiler else None,
+            "flags": list(flags) if flags else [],
+            "arguments": list(args),
+            "cwd": str(cwd),
+            "binary": str(binary),
+            "title": title,
+        }
 
         with self.lock:
             active_job = self.active_jobs.get(mode)

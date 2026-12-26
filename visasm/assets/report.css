@@ -189,6 +189,28 @@ main { flex: 1; display: flex; min-height: 0; min-width: 0; }
   padding: 13px 16px;
 }
 .overview-head h1 { margin: 0; font-size: 16px; }
+.overview-actions {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.perci-selected { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.perci-button {
+  padding: 6px 10px;
+  border: 1px solid #b8d0f6;
+  border-radius: 6px;
+  background: #edf3ff;
+  color: #244d99;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.perci-button:hover:enabled { border-color: #9bbbeb; background: #e0ebff; }
+.perci-button:disabled { cursor: default; opacity: .55; }
+.perci-note { color: var(--hot); font-size: 11px; white-space: nowrap; }
 .filter {
   width: 100%;
   min-width: 0;
@@ -204,6 +226,20 @@ main { flex: 1; display: flex; min-height: 0; min-width: 0; }
 .overview-scroll { overflow-x: auto; }
 .funcs { border-collapse: collapse; width: 100%; font-size: 13px; }
 .funcs th, .funcs td { padding: 0 16px; border-top: 1px solid var(--line); text-align: left; }
+.funcs th.select-col, .funcs td.select-col {
+  width: 34px;
+  padding-right: 4px;
+  padding-left: 12px;
+  text-align: center;
+}
+.funcs .select-col input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.funcs .select-col input:disabled { cursor: default; opacity: .55; }
 .funcs th { background: #f7f9fc; white-space: nowrap; }
 .funcs th button {
   padding: 10px 0;
@@ -220,6 +256,7 @@ main { flex: 1; display: flex; min-height: 0; min-width: 0; }
 .funcs td.num { padding-block: 9px; font-family: var(--mono); }
 .funcs tr[data-function] { cursor: pointer; }
 .funcs tr[data-function]:hover, .funcs tr[data-function]:focus-within { background: #f1f5fd; }
+.funcs tr.perci-selected { background: #edf4ff; }
 .fname { width: 45%; }
 .fname button {
   padding: 9px 0;

@@ -35,11 +35,21 @@
     <section class="overview-functions" aria-labelledby="overview-title">
       <div class="overview-head">
         <h1 id="overview-title">Functions</h1>
+        <div class="overview-actions" id="perci-actions" hidden>
+          <span class="perci-selected" id="perci-selected"></span>
+          <button type="button" class="perci-button" id="perci-generate">
+            Generate config for Perci-Tuner
+          </button>
+          <span class="perci-note" id="perci-note" role="status" hidden></span>
+        </div>
       </div>
       <div class="overview-scroll">
         <table class="funcs">
           <thead>
             <tr>
+              <th scope="col" class="select-col">
+                <input type="checkbox" id="select-all-functions" aria-label="Select all functions">
+              </th>
               <th scope="col"><button data-sort="name">Function</button></th>
               <th scope="col" class="num" aria-sort="descending"><button data-sort="flow">Block exec sum</button></th>
               <th scope="col" class="num"><button data-sort="entry">Entries</button></th>

@@ -19,5 +19,6 @@ dist/
 *.fdata
 *.html
 !visasm/web/assets/*.html
+!visasm/perci/assets/*.html
 *.json
 .trae-html-share-packages/

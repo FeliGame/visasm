@@ -1,0 +1,295 @@
+:root {
+  color-scheme: light;
+  --editor: #ffffff;
+  --surface: #f3f3f3;
+  --line: #d4d4d4;
+  --line-soft: #e7e7e7;
+  --text: #1f1f1f;
+  --muted: #616161;
+  --accent: #005fb8;
+  --accent-hover: #0258a8;
+  --focus: #007acc;
+  --error: #b42318;
+  --mono: "IBM Plex Mono", ui-monospace, "Liberation Mono", monospace;
+  --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { min-height: 100%; margin: 0; }
+body {
+  background: var(--editor);
+  color: var(--text);
+  font: 13px var(--sans);
+}
+button, input, select { font: inherit; }
+input, select { accent-color: var(--focus); }
+:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+
+.perci-main {
+  width: min(1080px, 100%);
+  margin: 0 auto;
+  padding: 8px 20px 32px;
+}
+.perci-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 3px 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+.perci-heading h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.perci-heading p {
+  margin: 3px 0 0;
+  overflow: hidden;
+  color: var(--muted);
+  font: 11px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.context-error {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--error);
+  background: #fff2f0;
+  color: var(--error);
+  font-size: 12px;
+}
+
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(210px, 38%) minmax(260px, 1fr);
+  align-items: start;
+  gap: 24px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.setting-copy h2,
+.setting-copy > label {
+  display: block;
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.setting-copy p {
+  max-width: 430px;
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.setting-control { min-width: 0; }
+.section-meta {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.required-badge {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 4px;
+  border: 1px solid #e3b5ae;
+  border-radius: 2px;
+  color: var(--error);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+code {
+  color: #394553;
+  font: 11px var(--mono);
+}
+
+input[type="text"],
+input[type="number"],
+select {
+  width: 230px;
+  max-width: 100%;
+  height: 28px;
+  padding: 2px 7px;
+  border: 1px solid #cecece;
+  border-radius: 2px;
+  background: var(--editor);
+  color: var(--text);
+  font-size: 12px;
+}
+input[type="text"]:hover,
+input[type="number"]:hover,
+select:hover { border-color: #a8a8a8; }
+input[type="text"]:focus,
+input[type="number"]:focus,
+select:focus {
+  border-color: var(--focus);
+  outline: 1px solid var(--focus);
+  outline-offset: -2px;
+}
+input:disabled,
+select:disabled { opacity: .55; cursor: default; }
+
+.function-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.function-chip {
+  padding: 3px 7px;
+  border: 1px solid #c8d7ea;
+  border-radius: 2px;
+  background: #f5f9ff;
+  color: #244d7d;
+  font: 11px var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.algorithm-group,
+.range-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.algorithm-group {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(74px, 1fr));
+  gap: 6px;
+}
+.algorithm-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 29px;
+  padding: 3px 8px;
+  border: 1px solid #d4d4d4;
+  border-radius: 2px;
+  background: var(--surface);
+  color: var(--text);
+  font: 11px var(--mono);
+  cursor: pointer;
+}
+.algorithm-option:hover { border-color: #9fbfe4; background: #f3f8ff; }
+.algorithm-option:has(input:checked) {
+  border-color: var(--accent);
+  background: #e8f2ff;
+  color: #174a80;
+  font-weight: 600;
+}
+.algorithm-option input { margin: 0; }
+
+.range-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 14px;
+}
+.range-group label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 11px var(--mono);
+  cursor: pointer;
+}
+.range-group input { margin: 0; }
+
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px 14px;
+}
+.field-grid > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.field-grid input,
+.field-grid select { width: 100%; }
+.field-error {
+  margin: 5px 0 0;
+  color: var(--error);
+  font-size: 11px;
+}
+
+.settings-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+.settings-heading h2 { margin: 0; font-size: 13px; font-weight: 600; }
+.settings-heading span { color: var(--muted); font-size: 11px; }
+
+.toggle-list {
+  display: grid;
+  gap: 8px;
+}
+.toggle-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.toggle-option input {
+  flex: 0 0 auto;
+  margin: 2px 0 0;
+}
+.toggle-option strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+}
+.toggle-option small {
+  display: block;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.toggle-option:has(input:disabled) {
+  opacity: .5;
+  cursor: default;
+}
+
+.output-note {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.output-note strong { color: var(--text); font-weight: 600; }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 760px) {
+  .perci-main { padding-inline: 14px; }
+  .setting-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .algorithm-group { grid-template-columns: repeat(3, minmax(86px, 1fr)); }
+  .settings-heading span { display: none; }
+}
+
+@media (max-width: 440px) {
+  .perci-main { padding-inline: 10px; }
+  .algorithm-group { grid-template-columns: repeat(2, minmax(90px, 1fr)); }
+  .field-grid { grid-template-columns: 1fr; }
+}

@@ -70,6 +70,12 @@ export PATH="$HOME/bolt-build/bin:$PATH"
 
 `visasm` 优先使用 `--llvm-bin` 和 `PATH`，同时会从 `LD_LIBRARY_PATH` 中的 `<prefix>/lib` 推导 `<prefix>/bin`；也兼容 `LLVM_BIN`、`LLVM_HOME`、`LLVM_DIR`、`LLVM_CONFIG` 以及 PATH 中的 `llvm-config --bindir`。子进程会保留当前 `LD_LIBRARY_PATH`。
 
+## Perci-Tuner 集成
+
+`visasm serve` 的 Profile 报告 **Overview** 支持勾选多个函数。点击 **Generate config for Perci-Tuner** 会打开独立的 Perci-Tuner 标签页；页面以单选形式提供 `PEDD`、`DD`、`HIDD`、`RDD`、`RDD_fast`，并展开误差阈值、重复次数、超时、计时模式、搜索精度范围及高级开关。误差阈值为必填项，点击编辑器标签栏右侧的 **Search** 后实时执行；搜索状态和完成时间显示在标签栏，日志输出到底部 **Run output**。
+
+默认从 `~/perci-tuner` 查找 Perci-Tuner，也可用 `PERCI_TUNER` 指向已有目录。HIDD 会自动执行 HiFPTuner 预处理；Perci-Tuner 相关后端和页面资源位于 `visasm/perci/`。
+
 ## 通用报告选项
 
 `visasm profile` 和 `visasm report` 均支持 `-o/--output FILE` 指定 HTML 路径，`--json FILE` 另存结构化数据，`--title TITLE` 设置标题，`--no-source` 跳过 DWARF 源码映射，`--function FILTER` 筛选函数。目标程序的参数放在 `--` 后面。完整选项见 `visasm profile --help` 和 `visasm report --help`。

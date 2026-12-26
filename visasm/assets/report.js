@@ -26,6 +26,8 @@
   let query = "";
   let sortKey = "flow";
   let sortDir = -1;
+  const perciSelected = new Set();
+  let overviewItems = [];
   let current = -1;
   let selected = null;
   let sourceOpen = true;
@@ -193,30 +195,82 @@
       if (va > vb) return 1 * sortDir;
       return a.display.localeCompare(b.display);
     });
+    overviewItems = items.slice(0, 1500);
     const body = $("#overview-body");
     body.innerHTML = "";
     const frag = document.createDocumentFragment();
-    items.slice(0, 1500).forEach((fn) => {
+    overviewItems.forEach((fn) => {
       const tr = document.createElement("tr");
       const index = functionIndices.get(fn);
+      const id = fn.raw_name || fn.display || String(index);
+      const checked = perciSelected.has(id);
       tr.dataset.function = index;
+      tr.classList.toggle("perci-selected", checked);
       tr.innerHTML =
+        `<td class="select-col"><input type="checkbox" class="function-select" ` +
+        `data-function-id="${esc(id)}" aria-label="Select ${esc(fn.display)}"${checked ? " checked" : ""}></td>` +
         `<td class="fname"><button type="button" title="${esc(fn.display)}">${esc(short(fn.display, 70))}</button></td>` +
         `<td class="num">${fmt(fn.flow)}</td>` +
         `<td class="num">${fmt(fn.exec_count)}</td>` +
         `<td class="num">${fn.bb_count}</td>`;
-      tr.addEventListener("click", () => showFunction(index));
+      const checkbox = tr.querySelector(".function-select");
+      checkbox.addEventListener("click", (event) => event.stopPropagation());
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) perciSelected.add(id);
+        else perciSelected.delete(id);
+        tr.classList.toggle("perci-selected", checkbox.checked);
+        $("#perci-note").hidden = true;
+        updatePerciControls();
+      });
+      tr.addEventListener("click", (event) => {
+        if (event.target.closest("input")) return;
+        showFunction(index);
+      });
       frag.appendChild(tr);
     });
     if (!items.length || items.length > 1500) {
       const row = document.createElement("tr");
       const cell = row.insertCell();
-      cell.colSpan = 4;
+      cell.colSpan = 5;
       cell.className = "empty";
       cell.textContent = items.length ? `${fmt(items.length - 1500)} more functions. Refine the filter to find them.` : "No matching functions";
       frag.appendChild(row);
     }
     body.appendChild(frag);
+    updatePerciControls();
+  }
+
+  function updatePerciControls() {
+    const actions = $("#perci-actions");
+    const button = $("#perci-generate");
+    const selectAll = $("#select-all-functions");
+    const count = perciSelected.size;
+    actions.hidden = count === 0;
+    $("#perci-selected").textContent = `${count} ${count === 1 ? "function" : "functions"} selected`;
+    const selectedVisible = overviewItems.filter((fn) =>
+      perciSelected.has(fn.raw_name || fn.display)
+    ).length;
+    selectAll.checked = overviewItems.length > 0 && selectedVisible === overviewItems.length;
+    selectAll.indeterminate = selectedVisible > 0 && selectedVisible < overviewItems.length;
+    selectAll.disabled = overviewItems.length === 0;
+    button.disabled = count === 0;
+  }
+
+  function openPerciTab() {
+    if (!perciSelected.size) return;
+    const note = $("#perci-note");
+    if (window.parent === window) {
+      note.hidden = false;
+      note.textContent = "Open this report through visasm serve to launch Perci-Tuner.";
+      return;
+    }
+    note.hidden = true;
+    const reportId = location.pathname.split("/").filter(Boolean).pop() || "";
+    window.parent.postMessage({
+      type: "visasm:perci-open",
+      reportId,
+      functions: [...perciSelected],
+    }, "*");
   }
 
   // -------------------------------------------------------------- layout
@@ -1868,6 +1922,26 @@
     const line = $("#source-scroll .selected")?.dataset.line;
     const target = instructionIndex.sourceLines.get(sourceView.file)?.get(Number(line))?.[e.target.value];
     if (target) jumpToInstruction(target.fnIndex, target.block.name, target.address);
+  });
+
+  $("#select-all-functions").addEventListener("change", (e) => {
+    const checked = e.target.checked;
+    for (const fn of overviewItems) {
+      const id = fn.raw_name || fn.display || "";
+      if (checked) perciSelected.add(id);
+      else perciSelected.delete(id);
+    }
+    $("#perci-note").hidden = true;
+    renderOverview();
+  });
+  $("#perci-generate").addEventListener("click", openPerciTab);
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const data = event.data;
+    if (!data || data.type !== "visasm:perci-error") return;
+    const note = $("#perci-note");
+    note.hidden = false;
+    note.textContent = data.message || "Unable to open Perci-Tuner.";
   });
 
   window.addEventListener("keydown", (e) => {

@@ -18,6 +18,7 @@ include = ["visasm*"]
 [tool.setuptools.package-data]
 visasm = ["assets/*"]
 "visasm.web" = ["assets/*"]
+"visasm.perci" = ["assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
