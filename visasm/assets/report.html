@@ -32,16 +32,73 @@
 <main>
   <section id="view-overview" class="overview" aria-label="Overview">
     <div class="summary" id="summary"></div>
-    <section class="overview-functions" aria-labelledby="overview-title">
-      <div class="overview-head">
-        <h1 id="overview-title">Functions</h1>
-        <div class="overview-actions" id="perci-actions" hidden>
-          <span class="perci-selected" id="perci-selected"></span>
-          <button type="button" class="perci-button" id="perci-generate">
-            Run Perci-Tuner
-          </button>
-          <span class="perci-note" id="perci-note" role="status" hidden></span>
+    <div class="overview-tabs" role="tablist" aria-label="Overview details">
+      <button type="button" class="overview-tab" id="tab-function-hotspot" role="tab"
+              aria-selected="true" aria-controls="panel-function-hotspot" tabindex="0">
+        Single function test
+      </button>
+      <button type="button" class="overview-tab" id="tab-function-profiling" role="tab"
+              aria-selected="false" aria-controls="panel-function-profiling" tabindex="-1">
+        Profiling
+      </button>
+    </div>
+    <div class="overview-tab-panel" id="panel-function-hotspot" role="tabpanel"
+         aria-labelledby="tab-function-hotspot">
+      <div class="hotspot-summary" id="hotspot-summary"></div>
+      <section class="panel hotspot-panel" aria-labelledby="hotspot-title">
+        <div class="panel-head">
+          <h2 id="hotspot-title">Function precision hotspots</h2>
+          <span class="hotspot-meta" id="hotspot-meta"></span>
         </div>
+        <div class="panel-body hotspot-body">
+          <div class="hotspot-scatter" id="hotspot-scatter"></div>
+          <div class="hotspot-legend" aria-label="Scatter legend">
+            <span><i class="hotspot-gradient"></i>BOLT execution heat: low → high</span>
+            <span><i class="hotspot-line baseline"></i>no speedup (1×)</span>
+            <span><i class="hotspot-line all-double"></i>all double reference</span>
+          </div>
+        </div>
+      </section>
+      <section class="panel hotspot-table-panel" aria-labelledby="hotspot-table-title">
+        <div class="panel-head">
+          <h2 id="hotspot-table-title">Function measurements</h2>
+          <div class="overview-actions perci-actions" id="hotspot-perci-actions" hidden>
+            <span class="perci-selected" id="hotspot-perci-selected"></span>
+            <button type="button" class="perci-button" id="hotspot-perci-generate">
+              Run Perci-Tuner
+            </button>
+            <span class="perci-note" id="hotspot-perci-note" role="status" hidden></span>
+          </div>
+        </div>
+        <div class="hotspot-table-wrap">
+          <table class="hotspot-table">
+            <thead>
+              <tr>
+                <th scope="col" class="select-col">
+                  <input type="checkbox" id="select-all-hotspot-functions"
+                         aria-label="Select all measured functions">
+                </th>
+                <th scope="col">Function</th>
+                <th scope="col">Source</th>
+                <th scope="col" class="num">Speedup</th>
+                <th scope="col" class="num">Rel. error</th>
+                <th scope="col" class="num">BOLT block exec sum</th>
+                <th scope="col" class="num">Elements</th>
+              </tr>
+            </thead>
+            <tbody id="hotspot-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+    <section class="overview-tab-panel overview-functions" id="panel-function-profiling"
+             role="tabpanel" aria-labelledby="tab-function-profiling" hidden>
+      <div class="overview-actions perci-toolbar perci-actions" id="perci-actions" hidden>
+        <span class="perci-selected" id="perci-selected"></span>
+        <button type="button" class="perci-button" id="perci-generate">
+          Run Perci-Tuner
+        </button>
+        <span class="perci-note" id="perci-note" role="status" hidden></span>
       </div>
       <div class="overview-scroll">
         <table class="funcs">

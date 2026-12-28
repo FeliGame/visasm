@@ -385,13 +385,37 @@ class Workspace:
         commands = []
         job = AnalysisJob(self.directory, cwd, commands, mode)
         binary = files[0]
+        sensitivity_json = None
         if compiler is not None:
             binary = job.directory / "program"
             commands.append([
                 *compiler, *(str(path) for path in sources), *flags,
                 *("-I" + str(path) for path in header_dirs), "-o", str(binary),
             ])
+            sensitivity_json = job.directory / "function-sensitivity.json"
+            hotspots = [
+                sys.executable, "-m", "visasm.cli", "hotspots",
+                "--best-effort",
+                "--output", str(sensitivity_json),
+                "--work-dir", str(job.directory / "hotspots"),
+                "--compiler-command", shlex.join(compiler),
+                "--baseline", "long-double",
+                "--runs", "2",
+                "--warmups", "1",
+                "--timeout", "300",
+                "--run-cwd", str(cwd),
+            ]
+            for flag in flags:
+                hotspots.append("--compile-flag=" + flag)
+            for directory in header_dirs:
+                hotspots.extend(["--include-dir", str(directory)])
+            for argument in args:
+                hotspots.append("--run-arg=" + argument)
+            hotspots.extend(str(path) for path in sources)
+            commands.append(hotspots)
         cli.extend(["--work-dir", str(job.directory / "profile")])
+        if sensitivity_json is not None:
+            cli.extend(["--function-sensitivity", str(sensitivity_json)])
         commands.append([*cli, "--output", str(job.report), str(binary), "--", *args])
         job.metadata = {
             "sources": [str(path) for path in sources],
@@ -405,6 +429,9 @@ class Workspace:
             "cwd": str(cwd),
             "binary": str(binary),
             "title": title,
+            "function_sensitivity": (
+                str(sensitivity_json) if sensitivity_json is not None else None
+            ),
         }
 
         with self.lock:

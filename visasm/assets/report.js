@@ -22,17 +22,20 @@
   const cfgCountLog = Math.log1p(cfgCountMax);
   const sourceHeatEnabled = Boolean(DATA.profile);
   const SOURCE_HEAT_ALPHA = 0.62;
+  const HOTSPOT_ERROR_FLOOR = 1e-18;
 
   let query = "";
   let sortKey = "flow";
   let sortDir = -1;
   const perciSelected = new Set();
   let overviewItems = [];
+  let hotspotSelectionIds = [];
   let current = -1;
   let selected = null;
   let sourceOpen = true;
   let blockSort = "layout";
   let activeView = "overview";
+  let overviewTab = DATA.function_sensitivity ? "hotspot" : "profiling";
   let parentView = "overview";
   let parentFunction = -1;
   let applyingHash = false;
@@ -79,6 +82,11 @@
   const esc = (s) =>
     String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const finiteMetric = (value) => {
+    if (value === null || value === undefined || value === "") return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  };
 
   const STOPS = [
     [0.0, [226, 234, 244]],
@@ -211,6 +219,32 @@
   }
 
   // ------------------------------------------------------------ overview
+  function perciFunctionId(fn, index) {
+    return fn.raw_name || fn.display || String(index);
+  }
+
+  function profileSelectionIds() {
+    return overviewItems
+      .filter((fn) => sourceAvailability.get(fn))
+      .map((fn) => perciFunctionId(fn, functionIndices.get(fn)));
+  }
+
+  function hidePerciNotes() {
+    document.querySelectorAll(".perci-note").forEach((note) => {
+      note.hidden = true;
+      note.textContent = "";
+    });
+  }
+
+  function syncPerciSelection() {
+    document.querySelectorAll("input.function-select").forEach((checkbox) => {
+      const checked = perciSelected.has(checkbox.dataset.functionId);
+      checkbox.checked = checked;
+      checkbox.closest("tr")?.classList.toggle("perci-selected", checked);
+    });
+    updatePerciControls();
+  }
+
   function renderOverview() {
     const items = filtered(FUNCS);
     const key = sortKey;
@@ -233,7 +267,7 @@
     overviewItems.forEach((fn) => {
       const tr = document.createElement("tr");
       const index = functionIndices.get(fn);
-      const id = fn.raw_name || fn.display || String(index);
+      const id = perciFunctionId(fn, index);
       const selectable = Boolean(sourceAvailability.get(fn));
       const checked = selectable && perciSelected.has(id);
       tr.dataset.function = index;
@@ -253,9 +287,8 @@
         checkbox.addEventListener("change", () => {
           if (checkbox.checked) perciSelected.add(id);
           else perciSelected.delete(id);
-          tr.classList.toggle("perci-selected", checkbox.checked);
-          $("#perci-note").hidden = true;
-          updatePerciControls();
+          hidePerciNotes();
+          syncPerciSelection();
         });
       }
       tr.addEventListener("click", (event) => {
@@ -278,31 +311,39 @@
   }
 
   function updatePerciControls() {
-    const actions = $("#perci-actions");
-    const button = $("#perci-generate");
-    const selectAll = $("#select-all-functions");
     const count = perciSelected.size;
-    actions.hidden = count === 0;
-    $("#perci-selected").textContent = `${count} ${count === 1 ? "function" : "functions"} selected`;
-    const eligible = overviewItems.filter((fn) => sourceAvailability.get(fn));
-    const selectedVisible = eligible.filter((fn) =>
-      perciSelected.has(fn.raw_name || fn.display)
-    ).length;
-    selectAll.checked = eligible.length > 0 && selectedVisible === eligible.length;
-    selectAll.indeterminate = selectedVisible > 0 && selectedVisible < eligible.length;
-    selectAll.disabled = eligible.length === 0;
-    button.disabled = count === 0;
+    const label = `${count} ${count === 1 ? "function" : "functions"} selected`;
+    for (const [actionsId, selectedId, buttonId] of [
+      ["#perci-actions", "#perci-selected", "#perci-generate"],
+      ["#hotspot-perci-actions", "#hotspot-perci-selected", "#hotspot-perci-generate"],
+    ]) {
+      $(actionsId).hidden = count === 0;
+      $(selectedId).textContent = label;
+      $(buttonId).disabled = count === 0;
+    }
+
+    const updateSelectAll = (selector, ids) => {
+      const selectAll = $(selector);
+      const selectedVisible = ids.filter((id) => perciSelected.has(id)).length;
+      selectAll.checked = ids.length > 0 && selectedVisible === ids.length;
+      selectAll.indeterminate = selectedVisible > 0 && selectedVisible < ids.length;
+      selectAll.disabled = ids.length === 0;
+    };
+    updateSelectAll("#select-all-functions", profileSelectionIds());
+    updateSelectAll("#select-all-hotspot-functions", hotspotSelectionIds);
   }
 
-  function openPerciTab() {
+  function openPerciTab(event) {
     if (!perciSelected.size) return;
-    const note = $("#perci-note");
+    const note = event.currentTarget.closest(".perci-actions")?.querySelector(".perci-note");
     if (window.parent === window) {
-      note.hidden = false;
-      note.textContent = "Open this report through visasm serve to launch Perci-Tuner.";
+      if (note) {
+        note.hidden = false;
+        note.textContent = "Open this report through visasm serve to launch Perci-Tuner.";
+      }
       return;
     }
-    note.hidden = true;
+    hidePerciNotes();
     const reportId = location.pathname.split("/").filter(Boolean).pop() || "";
     window.parent.postMessage({
       type: "visasm:perci-open",
@@ -1366,11 +1407,373 @@
     return group("Callers", callers) + group("Callees", callees);
   }
 
+  // ---------------------------------------------------- function hotspots
+  function formatSecondsValue(seconds) {
+    const value = Number(seconds);
+    if (!Number.isFinite(value)) return "—";
+    if (value < 1e-6) return `${(value * 1e9).toFixed(1)} ns`;
+    if (value < 1e-3) return `${(value * 1e6).toFixed(2)} µs`;
+    if (value < 1) return `${(value * 1e3).toFixed(2)} ms`;
+    return `${value.toFixed(3)} s`;
+  }
+
+  function formatRelativeError(row) {
+    if (row?.relative_error_text) return row.relative_error_text;
+    const value = finiteMetric(row?.relative_error);
+    if (value === null) return "—";
+    if (value === 0) return "0";
+    return value < 1e-3 ? value.toExponential(2) : value.toFixed(4);
+  }
+
+  function hotspotColor(heatLevel) {
+    const value = Math.max(0.08, Math.min(1, Number(heatLevel) || 0));
+    return heat(value);
+  }
+
+  function hotspotSource(row) {
+    if (row?.source?.file) {
+      return `${row.source.file}:${row.source.line || "?"}`;
+    }
+    const span = row?.source_spans?.[0];
+    return span ? `${sourceFileName(span.file)}:${span.start_line}` : "Source unavailable";
+  }
+
+  function sourceFileName(file) {
+    return String(file || "").replace(/^.*[\\/]/, "");
+  }
+
+  function hotspotRows(sensitivity) {
+    const allRows = Array.isArray(sensitivity.rows) ? sensitivity.rows : [];
+    const rows = allRows.filter((row) =>
+      row.status === "OK"
+      && finiteMetric(row.speedup) !== null
+      && finiteMetric(row.relative_error) !== null
+    );
+    return { allRows, rows };
+  }
+
+  function renderHotspotScatter(
+    container,
+    rows,
+    allDouble,
+    { parentView = "overview", compact = false, emptyMessage = "" } = {}
+  ) {
+    if (!rows.length) {
+      container.innerHTML =
+        `<p class="empty">${esc(emptyMessage || "No finite single-function precision measurements are available.")}</p>`;
+      return;
+    }
+
+    const width = 960;
+    const height = compact ? 360 : 430;
+    const margin = compact
+      ? { left: 68, right: 20, top: 18, bottom: 52 }
+      : { left: 72, right: 24, top: 24, bottom: 58 };
+    const innerW = width - margin.left - margin.right;
+    const innerH = height - margin.top - margin.bottom;
+    const allDoubleError = allDouble ? finiteMetric(allDouble.relative_error) : null;
+    const yValues = rows.map((row) =>
+      Math.log10(Math.max(Number(row.relative_error), HOTSPOT_ERROR_FLOOR))
+    );
+    if (Number.isFinite(allDoubleError)) {
+      yValues.push(Math.log10(Math.max(allDoubleError, HOTSPOT_ERROR_FLOOR)));
+    }
+    let yLow = Math.min(...yValues);
+    let yHigh = Math.max(...yValues);
+    if (yHigh - yLow < 0.6) {
+      const center = (yLow + yHigh) / 2;
+      yLow = center - 0.3;
+      yHigh = center + 0.3;
+    } else {
+      const pad = 0.08 * (yHigh - yLow);
+      yLow -= pad;
+      yHigh += pad;
+    }
+    if (yHigh < 0) yHigh = 0;
+
+    const xValues = rows.map((row) => Number(row.speedup));
+    const xMin = Math.min(1, ...xValues);
+    const xMax = Math.max(1, ...xValues);
+    const xSpan = Math.max(0.2, xMax - xMin);
+    const xLow = Math.max(0, Math.min(xMin, 0.8) - 0.08 * xSpan);
+    const xHigh = xMax + 0.2 * xSpan;
+    const x = (value) =>
+      margin.left + (value - xLow) / Math.max(1e-9, xHigh - xLow) * innerW;
+    const y = (value) =>
+      margin.top + (yHigh - value) / Math.max(1e-9, yHigh - yLow) * innerH;
+    const yTicks = Array.from({ length: 6 }, (_, index) =>
+      yLow + (yHigh - yLow) * index / 5
+    );
+    const xTicks = Array.from({ length: 6 }, (_, index) =>
+      xLow + (xHigh - xLow) * index / 5
+    );
+    const grid = yTicks.map((tick) => {
+      const py = y(tick);
+      return `<line class="hotspot-grid" x1="${margin.left}" x2="${width - margin.right}" ` +
+        `y1="${py.toFixed(2)}" y2="${py.toFixed(2)}"></line>` +
+        `<text class="hotspot-axis-label" x="${margin.left - 9}" y="${(py + 3).toFixed(2)}" ` +
+        `text-anchor="end">1e${tick.toFixed(1).replace(/\.0$/, "")}</text>`;
+    }).join("");
+    const xGrid = xTicks.map((tick) => {
+      const px = x(tick);
+      return `<line class="hotspot-grid" x1="${px.toFixed(2)}" x2="${px.toFixed(2)}" ` +
+        `y1="${margin.top}" y2="${height - margin.bottom}"></line>` +
+        `<text class="hotspot-axis-label" x="${px.toFixed(2)}" y="${height - margin.bottom + 18}" ` +
+        `text-anchor="middle">${tick.toFixed(tick >= 10 ? 0 : 1)}×</text>`;
+    }).join("");
+    const baselineX = x(1);
+    const allDoubleLine = Number.isFinite(allDoubleError)
+      ? (() => {
+          const py = y(Math.log10(Math.max(allDoubleError, HOTSPOT_ERROR_FLOOR)));
+          return `<line class="hotspot-reference all-double" x1="${margin.left}" ` +
+            `x2="${width - margin.right}" y1="${py.toFixed(2)}" y2="${py.toFixed(2)}"></line>` +
+            `<text class="hotspot-reference-label all-double" x="${margin.left + 6}" ` +
+            `y="${(py - 6).toFixed(2)}">all double error = ${esc(formatRelativeError(allDouble))}</text>`;
+        })()
+      : "";
+    const placed = [];
+    const offsets = [[0, 0], [11, 7], [-11, -7], [11, -9], [-11, 9], [0, 15], [0, -15]];
+    const pointLayout = rows.map((row) => {
+      const rawX = x(Number(row.speedup));
+      const rawY = y(
+        Math.min(0, Math.log10(Math.max(Number(row.relative_error), HOTSPOT_ERROR_FLOOR)))
+      );
+      let px = rawX;
+      let py = rawY;
+      for (const [dx, dy] of offsets) {
+        const candidateX = rawX + dx;
+        const candidateY = rawY + dy;
+        if (placed.every((point) => Math.hypot(point.x - candidateX, point.y - candidateY) >= 14)) {
+          px = candidateX;
+          py = candidateY;
+          break;
+        }
+      }
+      placed.push({ x: px, y: py });
+      return { x: px, y: py };
+    });
+    const pointMarkup = rows.map((row, index) => {
+      const speedup = finiteMetric(row.speedup);
+      const { x: px, y: py } = pointLayout[index];
+      const color = hotspotColor(row.bolt_heat);
+      const aria = `${row.function}, speedup ${speedup.toFixed(3)}x, ` +
+        `relative error ${formatRelativeError(row)}, ` +
+        `BOLT block executions ${fmt(row.bolt_flow || 0)}`;
+      return `<g class="hotspot-point-group" data-index="${index}" tabindex="0" ` +
+        `role="img" aria-label="${esc(aria)}">` +
+          `<circle cx="${px.toFixed(2)}" cy="${py.toFixed(2)}" r="14" fill="transparent"></circle>` +
+          `<circle class="hotspot-point" cx="${px.toFixed(2)}" cy="${py.toFixed(2)}" ` +
+            `r="6" fill="${color}"></circle>` +
+        `</g>`;
+    }).join("");
+
+    container.innerHTML =
+      `<svg viewBox="0 0 ${width} ${height}" role="img" ` +
+        `aria-label="Function precision sensitivity scatter plot">` +
+        grid +
+        xGrid +
+        `<line class="hotspot-reference baseline" x1="${baselineX.toFixed(2)}" ` +
+          `x2="${baselineX.toFixed(2)}" y1="${margin.top}" y2="${height - margin.bottom}"></line>` +
+        `<text class="hotspot-reference-label baseline" x="${(baselineX + 6).toFixed(2)}" ` +
+          `y="${margin.top + 14}">no speedup</text>` +
+        allDoubleLine +
+        `<line class="hotspot-axis" x1="${margin.left}" x2="${width - margin.right}" ` +
+          `y1="${height - margin.bottom}" y2="${height - margin.bottom}"></line>` +
+        `<line class="hotspot-axis" x1="${margin.left}" x2="${margin.left}" ` +
+          `y1="${margin.top}" y2="${height - margin.bottom}"></line>` +
+        `<text class="hotspot-axis-title" x="${margin.left + innerW / 2}" y="${height - 12}" ` +
+          `text-anchor="middle">Performance relevance: baseline time / function-double time (speedup ×)</text>` +
+        `<text class="hotspot-axis-title" x="17" y="${margin.top + innerH / 2}" ` +
+          `text-anchor="middle" transform="rotate(-90 17 ${margin.top + innerH / 2})">` +
+          `Precision sensitivity: log10(relative final-output error)</text>` +
+        pointMarkup +
+        `<g class="hotspot-hover-card" visibility="hidden" pointer-events="none">` +
+          `<rect width="286" height="92" rx="5"></rect>` +
+          `<text class="hotspot-hover-title" x="10" y="19"></text>` +
+          `<text class="hotspot-hover-line" x="10" y="38"></text>` +
+          `<text class="hotspot-hover-line" x="10" y="57"></text>` +
+          `<text class="hotspot-hover-line" x="10" y="76"></text>` +
+        `</g>` +
+      `</svg>`;
+
+    const svg = container.querySelector("svg");
+    const card = svg.querySelector(".hotspot-hover-card");
+    const title = card.querySelector(".hotspot-hover-title");
+    const lines = [...card.querySelectorAll(".hotspot-hover-line")];
+    const showPoint = (group) => {
+      const index = Number(group.dataset.index);
+      const row = rows[index];
+      const { x: px, y: py } = pointLayout[index];
+      title.textContent = row.function;
+      lines[0].textContent = hotspotSource(row);
+      lines[1].textContent =
+        `speedup ${finiteMetric(row.speedup).toFixed(3)}× · error ${formatRelativeError(row)}`;
+      lines[2].textContent =
+        `BOLT ${fmt(row.bolt_flow || 0)} · ${row.elements || 0} elements`;
+      const tx = clamp(px + 12, 6, width - 292);
+      const ty = clamp(py - 102, 6, height - 100);
+      card.setAttribute("transform", `translate(${tx.toFixed(2)} ${ty.toFixed(2)})`);
+      card.setAttribute("visibility", "visible");
+    };
+    const hidePoint = () => card.setAttribute("visibility", "hidden");
+    svg.querySelectorAll(".hotspot-point-group").forEach((group) => {
+      group.addEventListener("mouseenter", () => showPoint(group));
+      group.addEventListener("focus", () => showPoint(group));
+      group.addEventListener("mouseleave", hidePoint);
+      group.addEventListener("blur", hidePoint);
+      group.addEventListener("click", () => {
+        const row = rows[Number(group.dataset.index)];
+        if (Number.isInteger(row.bolt_function_index)) {
+          showFunction(row.bolt_function_index, { parentView });
+        }
+      });
+    });
+  }
+
+  function renderHotspots() {
+    const sensitivity = DATA.function_sensitivity || {};
+    const { allRows, rows } = hotspotRows(sensitivity);
+    const best = rows.slice().sort((a, b) => Number(b.speedup) - Number(a.speedup))[0] || null;
+    const sensitive = rows.slice().sort((a, b) =>
+      Number(b.relative_error) - Number(a.relative_error)
+    )[0] || null;
+    const allDouble = sensitivity.all_double?.status === "OK"
+      ? sensitivity.all_double
+      : null;
+    const summary = [
+      {
+        key: "Measured functions",
+        value: `${rows.length}/${allRows.length || 0}`,
+        sub: sensitivity.status === "error" ? "Preprocessing unavailable" : "Single-function double",
+      },
+      {
+        key: "Baseline",
+        value: sensitivity.baseline_mode || "—",
+        sub: formatSecondsValue(sensitivity.baseline_seconds),
+      },
+      {
+        key: "Best speedup",
+        value: best ? `${Number(best.speedup).toFixed(2)}×` : "—",
+        sub: best?.function || "No finite function result",
+      },
+      {
+        key: "Highest error",
+        value: sensitive ? formatRelativeError(sensitive) : "—",
+        sub: sensitive?.function || "No finite function result",
+      },
+      {
+        key: "All-double reference",
+        value: allDouble && finiteMetric(allDouble.speedup) !== null
+          ? `${Number(allDouble.speedup).toFixed(2)}×`
+          : "—",
+        sub: allDouble ? `error ${formatRelativeError(allDouble)}` : "Unavailable",
+      },
+    ];
+    $("#hotspot-summary").innerHTML = summary.map((item) => (
+      `<article class="hotspot-stat">` +
+        `<div class="k">${esc(item.key)}</div>` +
+        `<div class="v">${esc(item.value)}</div>` +
+        `<div class="s" title="${esc(item.sub)}">${esc(item.sub)}</div>` +
+      `</article>`
+    )).join("");
+    $("#hotspot-meta").textContent = allRows.length
+      ? `${rows.length}/${allRows.length} finite · ${sensitivity.runs || 0} run${sensitivity.runs === 1 ? "" : "s"}`
+      : sensitivity.error || "No function sensitivity data";
+
+    const message = sensitivity.status === "error"
+      ? sensitivity.error || "Function-level precision preprocessing failed."
+      : "No finite single-function precision measurements are available.";
+    renderHotspotScatter($("#hotspot-scatter"), rows, allDouble, {
+      parentView: "overview",
+      compact: true,
+      emptyMessage: message,
+    });
+
+    const tableBody = $("#hotspot-table-body");
+    hotspotSelectionIds = [];
+    if (!allRows.length) {
+      tableBody.innerHTML =
+        '<tr><td class="empty" colspan="7">No function-level sensitivity measurements are available.</td></tr>';
+      updatePerciControls();
+      return;
+    }
+    const tableRows = allRows
+      .slice()
+      .sort((a, b) => Number(b.speedup ?? -1) - Number(a.speedup ?? -1));
+    tableBody.innerHTML = tableRows.map((row) => {
+      const index = Number.isInteger(row.bolt_function_index) ? row.bolt_function_index : null;
+      const fn = index === null ? null : FUNCS[index];
+      const selectable = Boolean(fn && sourceAvailability.get(fn));
+      const id = selectable ? perciFunctionId(fn, index) : "";
+      if (selectable && !hotspotSelectionIds.includes(id)) hotspotSelectionIds.push(id);
+      const checked = selectable && perciSelected.has(id);
+      return (
+        `<tr data-function="${index === null ? "" : index}" class="${checked ? "perci-selected" : ""}" ` +
+          `tabindex="0">` +
+          `<td class="select-col">${selectable
+            ? `<input type="checkbox" class="function-select" ` +
+              `data-function-id="${esc(id)}" aria-label="Select ${esc(fn.display)}"${checked ? " checked" : ""}>`
+            : ""}</td>` +
+          `<td class="fn-cell"><i class="hotspot-heat-dot" style="background:${hotspotColor(row.bolt_heat)}"></i>` +
+            `${esc(row.bolt_display || row.function)}</td>` +
+          `<td class="source-cell" title="${esc(hotspotSource(row))}">${esc(hotspotSource(row))}</td>` +
+          `<td class="num mono">${finiteMetric(row.speedup) !== null ? finiteMetric(row.speedup).toFixed(3) + "×" : "—"}</td>` +
+          `<td class="num mono">${esc(formatRelativeError(row))}</td>` +
+          `<td class="num mono">${row.bolt_flow === null || row.bolt_flow === undefined ? "—" : fmt(row.bolt_flow)}</td>` +
+          `<td class="num mono">${row.elements || 0}</td>` +
+        `</tr>`
+      );
+    }).join("");
+    tableBody.querySelectorAll("tr").forEach((tr) => {
+      const checkbox = tr.querySelector(".function-select");
+      if (checkbox) {
+        checkbox.addEventListener("click", (event) => event.stopPropagation());
+        checkbox.addEventListener("change", () => {
+          const id = checkbox.dataset.functionId;
+          if (checkbox.checked) perciSelected.add(id);
+          else perciSelected.delete(id);
+          hidePerciNotes();
+          syncPerciSelection();
+        });
+      }
+      const index = Number(tr.dataset.function);
+      if (!Number.isInteger(index) || tr.dataset.function === "") return;
+      const open = () => showFunction(index, { parentView: "overview" });
+      tr.addEventListener("click", (event) => {
+        if (!event.target.closest("input")) open();
+      });
+      tr.addEventListener("keydown", (event) => {
+        if (event.target.closest("input")) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          open();
+        }
+      });
+    });
+    updatePerciControls();
+  }
+
+  function setOverviewTab(next, hashMode = null) {
+    overviewTab = next === "profiling" ? "profiling" : "hotspot";
+    for (const [name, active] of [
+      ["function-hotspot", overviewTab === "hotspot"],
+      ["function-profiling", overviewTab === "profiling"],
+    ]) {
+      const tab = $(`#tab-${name}`);
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+    }
+    $("#panel-function-hotspot").hidden = overviewTab !== "hotspot";
+    $("#panel-function-profiling").hidden = overviewTab !== "profiling";
+    if (hashMode) syncHash(hashMode);
+  }
+
   // ---------------------------------------------------------- navigation
   function setView(next) {
     activeView = next;
     const inOverview = next === "overview";
     const inFunction = next === "function";
+    const inGraph = inFunction || next === "callgraph";
     const section = inFunction ? parentView : next;
     for (const name of ["overview", "callgraph"]) {
       const button = $("#tab-" + name);
@@ -1380,7 +1783,7 @@
     }
 
     $("#view-overview").hidden = !inOverview;
-    $("#graph-workspace").hidden = inOverview;
+    $("#graph-workspace").hidden = !inGraph;
     $("#cg-toolbar").hidden = activeView !== "callgraph";
     $("#view-callgraph").hidden = $("#cg-detail").hidden = activeView !== "callgraph";
     $("#func-head").hidden = $("#view-function").hidden = $("#cfg-detail").hidden = !inFunction;
@@ -1475,7 +1878,9 @@
     }
 
     paintCfg();
-    $("#back-label").textContent = parentView === "overview" ? "Overview" : "Call graph";
+    $("#back-label").textContent = parentView === "overview"
+      ? "Overview"
+      : "Call graph";
     updateSourcePanel();
     syncHash(entering || previous !== i ? "push" : "replace");
     if (entering) $("#func-name").focus({ preventScroll: true });
@@ -1674,7 +2079,10 @@
   }
 
   function stateHash() {
-    if (activeView === "overview" || (activeView === "function" && current < 0)) return "";
+    if (activeView === "overview") {
+      return overviewTab === "profiling" ? "#overview=profiling" : "";
+    }
+    if (activeView === "function" && current < 0) return "";
     const params = new URLSearchParams();
     params.set("view", activeView);
     if (activeView === "callgraph") {
@@ -1690,7 +2098,10 @@
     if (line) params.set("line", String(line));
     if (!sourceOpen) params.set("source", "0");
     if (blockSort === "hot") params.set("sort", "hot");
-    if (parentView === "callgraph") params.set("parent", "callgraph");
+    if (parentView !== "overview") params.set("parent", parentView);
+    if (parentView === "overview" && overviewTab === "profiling") {
+      params.set("overview", "profiling");
+    }
     return "#" + params.toString();
   }
 
@@ -1718,7 +2129,9 @@
     if (!initial && normalized === lastAppliedHash) return;
     lastAppliedHash = normalized;
     const params = new URLSearchParams(normalized.replace(/^#/, ""));
-    const requestedView = params.get("view") || "overview";
+    const rawRequestedView = params.get("view") || "overview";
+    const legacyHotspotLink = rawRequestedView === "hotspots";
+    const requestedView = legacyHotspotLink ? "overview" : rawRequestedView;
     applyingHash = true;
     try {
       if (requestedView === "callgraph") {
@@ -1742,12 +2155,24 @@
         const fnIndex = functionId ? functionLookup.get(functionId) : undefined;
         if (fnIndex === undefined) {
           if (activeView !== "overview") setView("overview");
+          if (legacyHotspotLink || params.has("overview")) {
+            const invalidOverviewTab = legacyHotspotLink
+              ? "hotspot"
+              : params.get("overview") === "profiling" ? "profiling" : "hotspot";
+            setOverviewTab(invalidOverviewTab);
+          }
           return;
         }
 
         blockSort = params.get("sort") === "hot" ? "hot" : "layout";
         sourceOpen = params.get("source") !== "0";
-        parentView = params.get("parent") === "callgraph" ? "callgraph" : "overview";
+        const requestedParent = params.get("parent");
+        parentView = requestedParent === "callgraph" ? "callgraph" : "overview";
+        if (requestedParent === "hotspots") {
+          setOverviewTab("hotspot");
+        } else if (params.has("overview")) {
+          setOverviewTab(params.get("overview") === "profiling" ? "profiling" : "hotspot");
+        }
         showFunction(fnIndex, { parentView });
         parentFunction = fnIndex;
 
@@ -1794,6 +2219,11 @@
       }
 
       if (activeView !== "overview") setView("overview");
+      if (legacyHotspotLink || params.get("overview") === "profiling") {
+        setOverviewTab(legacyHotspotLink ? "hotspot" : "profiling");
+      } else if (!initial) {
+        setOverviewTab("hotspot");
+      }
       if (cgSelected !== null) cgSelected = null;
     } finally {
       applyingHash = false;
@@ -1857,11 +2287,31 @@
 
   $("#tab-overview").addEventListener("click", () => showSection("overview"));
   $("#tab-callgraph").addEventListener("click", () => showSection("callgraph"));
+  $("#tab-function-hotspot").addEventListener("click", () => setOverviewTab("hotspot", "push"));
+  $("#tab-function-profiling").addEventListener("click", () => setOverviewTab("profiling", "push"));
+  for (const id of ["#tab-function-hotspot", "#tab-function-profiling"]) {
+    $(id).addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === "Home"
+        ? "hotspot"
+        : event.key === "End"
+          ? "profiling"
+          : id === "#tab-function-hotspot" ? "profiling" : "hotspot";
+      setOverviewTab(next, "push");
+      $(`#tab-function-${next}`).focus();
+    });
+  }
   $("#back-to-report").addEventListener("click", () => {
     showSection(parentView);
     const target = parentView === "overview"
-      ? $(`tr[data-function="${parentFunction}"] button`)
-      : [...$("#funclist").querySelectorAll(".funcrow")].find((row) => row.dataset.id === cgSelected && row.offsetWidth);
+      ? overviewTab === "profiling"
+        ? $(`tr[data-function="${parentFunction}"] button`)
+        : $("#tab-function-hotspot")
+      : parentView === "callgraph"
+        ? [...$("#funclist").querySelectorAll(".funcrow")]
+            .find((row) => row.dataset.id === cgSelected && row.offsetWidth)
+        : null;
     (target || $("#tab-" + parentView)).focus({ preventScroll: true });
   });
 
@@ -1993,22 +2443,32 @@
 
   $("#select-all-functions").addEventListener("change", (e) => {
     const checked = e.target.checked;
-    for (const fn of overviewItems) {
-      const id = fn.raw_name || fn.display || "";
-      if (checked && sourceAvailability.get(fn)) perciSelected.add(id);
+    for (const id of profileSelectionIds()) {
+      if (checked) perciSelected.add(id);
       else perciSelected.delete(id);
     }
-    $("#perci-note").hidden = true;
-    renderOverview();
+    hidePerciNotes();
+    syncPerciSelection();
+  });
+  $("#select-all-hotspot-functions").addEventListener("change", (e) => {
+    const checked = e.target.checked;
+    for (const id of hotspotSelectionIds) {
+      if (checked) perciSelected.add(id);
+      else perciSelected.delete(id);
+    }
+    hidePerciNotes();
+    syncPerciSelection();
   });
   $("#perci-generate").addEventListener("click", openPerciTab);
+  $("#hotspot-perci-generate").addEventListener("click", openPerciTab);
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return;
     const data = event.data;
     if (!data || data.type !== "visasm:perci-error") return;
-    const note = $("#perci-note");
-    note.hidden = false;
-    note.textContent = data.message || "Unable to open Perci-Tuner.";
+    document.querySelectorAll(".perci-note").forEach((note) => {
+      note.hidden = false;
+      note.textContent = data.message || "Unable to open Perci-Tuner.";
+    });
   });
 
   window.addEventListener("keydown", (e) => {
@@ -2019,6 +2479,8 @@
 
   renderMeta();
   renderOverview();
+  renderHotspots();
+  setOverviewTab(overviewTab);
   applyHashState(location.hash, true);
   hashReady = true;
   syncHash("replace");

@@ -70,6 +70,23 @@ export PATH="$HOME/bolt-build/bin:$PATH"
 
 `visasm` 优先使用 `--llvm-bin` 和 `PATH`，同时会从 `LD_LIBRARY_PATH` 中的 `<prefix>/lib` 推导 `<prefix>/bin`；也兼容 `LLVM_BIN`、`LLVM_HOME`、`LLVM_DIR`、`LLVM_CONFIG` 以及 PATH 中的 `llvm-config --bindir`。子进程会保留当前 `LD_LIBRARY_PATH`。
 
+## 函数级精度热点
+
+对源码运行 **Run Profile** 时，VISASM 会在 BOLT Profile 之外调用已有的 Perci-Tuner 脚本做函数级精度预处理：先构建全 `long double` 基线，再逐次只把一个函数内部的浮点变量和数学调用降为 `double`，测量相对误差与 speedup，并额外测量全 `double` 参考值。
+
+预处理沿用 Profile 中选择的编译器前缀、包含目录及常见编译/链接选项（如 `-D`、`-std`、`-l`、`-L`、`-Wl`）；临时 `clang` 转发器只服务于 Perci-Tuner 脚本，所有中间文件都留在任务的独立工作目录中。
+
+与 Perci-Tuner 的约定一致，预处理从目标程序标准输出的最后一行读取数值结果；重复运行必须得到相同结果，否则只跳过函数级精度分析，不影响 BOLT Profile 主流程。
+
+Profile 报告的 **Overview** 使用 **Single function test** 与 **Profiling** 两个页签：前者提供函数级性能/精度敏感性散点、汇总指标和测量表，后者保留 BOLT 函数执行热度排序表。两张函数表共享 Perci-Tuner 选择状态，可在任一页签勾选函数并运行 Perci-Tuner。散点按 BOLT 执行热度着色；源码面板保持只显示原有的 BOLT 行级执行热度。预处理不可用时不会阻断 BOLT Profile 主流程。
+
+也可以单独执行：
+
+```bash
+visasm hotspots source.c --compile-flag=-O2 --compile-flag=-lm \
+  --run-arg=1000 --output hotspots.json
+```
+
 ## Perci-Tuner 集成
 
 `visasm serve` 的 Profile 报告 **Overview** 支持勾选多个函数。点击 **Run Perci-Tuner** 会打开独立的 Perci-Tuner 标签页；页面以单选形式提供 `PEDD`、`DD`、`HIDD`、`RDD`、`RDD_fast`，并展开误差阈值、重复次数、超时、计时模式、搜索精度范围及高级开关。误差阈值为必填项，点击 Perci-Tuner 页标题栏右侧的 **Search** 后实时执行；搜索状态和完成时间显示在同一标题栏，日志输出到底部 **Run output**。完成后会自动打开结果标签页，以搜索轨迹、配置代际图、最佳配置和评估明细表呈现过程与结果，并结合源码展示 PEDD 剪枝、RDD 预处理散点图/缓存状态和 HIDD 分区信息。

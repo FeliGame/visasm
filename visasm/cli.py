@@ -7,6 +7,7 @@ import sys
 
 from . import __version__
 from .bolt import BoltError
+from .hotspots.commands import cmd_hotspots
 from .profile.commands import cmd_instrument, cmd_profile, cmd_report, cmd_run
 from .web.server import cmd_serve
 
@@ -49,6 +50,10 @@ def build_parser() -> argparse.ArgumentParser:
     pa.add_argument("--no-source", action="store_true", help="skip DWARF source lines")
     pa.add_argument("--bolt-opt", action="append", help="extra llvm-bolt option")
     pa.add_argument("--title", help="report title")
+    pa.add_argument(
+        "--function-sensitivity",
+        help="function-level precision sensitivity JSON to embed in the report",
+    )
     common(pa)
     pa.set_defaults(func=cmd_profile)
 
@@ -78,8 +83,50 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("--function", "--func", dest="function_filter", help="filter report functions with BOLT --print-only")
     pp.add_argument("--no-source", action="store_true", help="skip DWARF source lines")
     pp.add_argument("--title")
+    pp.add_argument(
+        "--function-sensitivity",
+        help="function-level precision sensitivity JSON to embed in the report",
+    )
     common(pp)
     pp.set_defaults(func=cmd_report)
+
+    hs = sub.add_parser(
+        "hotspots",
+        help="Measure function-level precision sensitivity through Perci-Tuner",
+        description=(
+            "Build a high-precision baseline, lower one function at a time, "
+            "and write function-level speedup/error measurements."
+        ),
+        epilog=program_args_help,
+    )
+    hs.add_argument("sources", nargs="+", help="C/C++ source files")
+    hs.add_argument("-o", "--output", default="visasm-hotspots.json", help="output JSON path")
+    hs.add_argument("--work-dir", help="persistent Perci-Tuner scratch directory")
+    hs.add_argument("--compiler-command", default="clang", help="compiler command prefix")
+    hs.add_argument(
+        "--compile-flag",
+        action="append",
+        help="compiler/linker flag passed through to Perci-Tuner; repeat as needed",
+    )
+    hs.add_argument("--include-dir", action="append", help="include directory")
+    hs.add_argument("--run-arg", action="append", help="argument passed to the target program")
+    hs.add_argument("--run-cwd", help="working directory used when running generated binaries")
+    hs.add_argument(
+        "--baseline",
+        choices=("long-double", "long-double-values", "source"),
+        default="long-double",
+        help="baseline precision (falls back safely when a mode cannot run)",
+    )
+    hs.add_argument("--runs", type=int, default=3, help="measured runs per variant")
+    hs.add_argument("--warmups", type=int, default=1, help="unmeasured warmup runs")
+    hs.add_argument("--timeout", type=float, default=300.0, help="per-run timeout in seconds")
+    hs.add_argument(
+        "--best-effort",
+        action="store_true",
+        help="write an error JSON and exit zero if preprocessing cannot run",
+    )
+    common(hs)
+    hs.set_defaults(func=cmd_hotspots)
 
     return p
 
@@ -97,7 +144,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = build_parser()
     args, extra = parser.parse_known_args(argv)
     if extra:
-        if args.cmd not in ("run", "profile"):
+        if args.cmd not in ("run", "profile", "hotspots"):
             parser.error(f"unrecognized arguments: {' '.join(extra)}")
         program_args = extra + program_args
     args.program_args = program_args

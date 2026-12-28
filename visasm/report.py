@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from .bolt import BoltError, _env, find_tool
+from .hotspots.merge import attach_function_data
 from .model import Function
 
 _ASSETS = Path(__file__).parent / "assets"
@@ -280,4 +281,6 @@ def render(payload: dict) -> str:
 def write_report(payload: dict, output: str, *, llvm_bin: Optional[str] = None) -> None:
     source_mapping = _source_mapping(payload, llvm_bin)
     assembly = _disassemble(payload["binary"], llvm_bin)
-    Path(output).write_text(render({**payload, **source_mapping, **assembly}), encoding="utf-8")
+    full_payload = {**payload, **source_mapping, **assembly}
+    attach_function_data(full_payload, full_payload.get("function_sensitivity"))
+    Path(output).write_text(render(full_payload), encoding="utf-8")

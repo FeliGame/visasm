@@ -27,6 +27,19 @@ def _dump(args, binary: str, profile: Optional[str]) -> str:
     )
 
 
+def _attach_sensitivity(payload: dict, path: Optional[str]) -> None:
+    if not path:
+        return
+    source = require_path(path, "function sensitivity JSON")
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"visasm: invalid function sensitivity JSON {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SystemExit(f"visasm: function sensitivity JSON must be an object: {path}")
+    payload["function_sensitivity"] = data
+
+
 def cmd_instrument(args) -> int:
     binary = str(require_path(args.binary, "binary"))
     directory = output_directory("profile", binary) if not args.output else None
@@ -70,6 +83,7 @@ def cmd_report(args) -> int:
         )
     functions = [f for f in functions if f.blocks]
     payload = build_payload(functions, binary, profile, title=args.title)
+    _attach_sensitivity(payload, getattr(args, "function_sensitivity", None))
 
     out = args.output or str(output_directory("profile", binary) / "report.html")
     if args.json:
@@ -114,6 +128,7 @@ def cmd_profile(args) -> int:
         title=args.title,
         run_duration_ns=run_duration_ns,
     )
+    _attach_sensitivity(payload, getattr(args, "function_sensitivity", None))
     out = args.output or str(output_directory("profile", binary) / "report.html")
     if args.json:
         Path(args.json).write_text(json.dumps(payload, indent=1), encoding="utf-8")

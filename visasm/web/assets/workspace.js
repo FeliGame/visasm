@@ -64,6 +64,12 @@ function formatPercent(fraction) {
   return percent.toFixed(percent >= 10 ? 1 : 2) + "%";
 }
 
+function finiteMetric(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
 function setFileDragData(event, files) {
   const accepted = files
     .filter((file) => file?.path && file.kind !== "elf")
