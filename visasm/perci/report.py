@@ -37,6 +37,10 @@ def _integer(value: object, default: Optional[int] = None) -> Optional[int]:
         return default
 
 
+def _speedup_ratio(acc_rate: Optional[float]) -> Optional[float]:
+    return 1.0 + acc_rate / 100.0 if acc_rate is not None else None
+
+
 def _source_location(item: dict, work_dir: Path) -> Optional[dict]:
     raw_file = str(item.get("file") or "").strip()
     line = _integer(item.get("line"))
@@ -645,10 +649,12 @@ def build_perci_report(job) -> dict:
         if run_id is None:
             continue
         changes = _changes(raw.get("changes") or "", descriptors)
+        acc_rate = None if run_id == 1 else _number(raw.get("acc_rate"))
         run = {
             "run_id": run_id,
             "parent": parent or 0,
-            "acc_rate": None if run_id == 1 else _number(raw.get("acc_rate")),
+            "acc_rate": acc_rate,
+            "speedup_ratio": 1.0 if run_id == 1 else _speedup_ratio(acc_rate),
             "acc_rate_text": str(raw.get("acc_rate") or ""),
             "seconds": _number(raw.get("seconds")),
             "compile_seconds": _number(raw.get("compile_seconds")),
@@ -693,6 +699,9 @@ def build_perci_report(job) -> dict:
     )
     if best_acc_rate is None:
         best_acc_rate = 0.0
+    best_speedup_ratio = _speedup_ratio(best_acc_rate)
+    if best_speedup_ratio is None:
+        best_speedup_ratio = 1.0
 
     if log_metrics.get("search_spent_seconds") is not None:
         search_spent = log_metrics["search_spent_seconds"]
@@ -728,6 +737,7 @@ def build_perci_report(job) -> dict:
             "baseline_run_id": 1,
             "best_run_id": best_id,
             "best_acc_rate": best_acc_rate,
+            "best_speedup_ratio": best_speedup_ratio,
             "baseline_seconds": baseline_seconds,
             "best_seconds": best_seconds,
             "best_rel_err": best.get("rel_err") if best else None,

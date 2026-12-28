@@ -62,6 +62,7 @@ function truncateText(value, length) {
 }
 
 function finite(value) {
+  if (value === null || value === undefined || value === "") return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 }
@@ -70,12 +71,27 @@ function clamp(value, minimum, maximum) {
   return Math.max(minimum, Math.min(maximum, value));
 }
 
-function fmtPercent(value, signed = true) {
+function speedupRatioFromAccRate(value) {
+  const accRate = finite(value);
+  return accRate === null ? null : 1 + accRate / 100;
+}
+
+function runSpeedupRatio(run) {
+  if (Number(run?.run_id) === 1) return 1;
+  const direct = finite(run?.speedup_ratio);
+  return direct === null ? speedupRatioFromAccRate(run?.acc_rate) : direct;
+}
+
+function fmtSpeedupRatio(value) {
   const number = finite(value);
   if (number === null) return "—";
-  const sign = signed && number > 0 ? "+" : "";
-  const digits = Math.abs(number) >= 100 ? 1 : 2;
-  return `${sign}${number.toFixed(digits)}%`;
+  const digits = Math.abs(number) >= 100 ? 0 : 2;
+  let text = number.toFixed(digits);
+  if (digits > 0) {
+    text = text.replace(/0+$/, "").replace(/\.$/, "");
+    if (!text.includes(".")) text += ".0";
+  }
+  return `${text}×`;
 }
 
 function fmtSeconds(value) {
@@ -201,7 +217,10 @@ function renderHeader(data) {
 
 function renderSummary(data) {
   const summary = data.summary || {};
-  const acceleration = finite(summary.best_acc_rate) ?? 0;
+  const bestSpeedupRatio =
+    finite(summary.best_speedup_ratio)
+    ?? speedupRatioFromAccRate(summary.best_acc_rate)
+    ?? 1;
   const valid = Number(summary.valid_runs || 0);
   const invalid = Number(summary.invalid_runs || 0);
   const failed = Number(summary.failed_runs || 0);
@@ -210,9 +229,9 @@ function renderSummary(data) {
     : Number(summary.search_space_size).toLocaleString();
   const cards = [
     {
-      label: "Best acceleration",
-      value: fmtPercent(acceleration),
-      cls: acceleration > 0 ? "positive" : "",
+      label: "Best Speedup Ratio",
+      value: fmtSpeedupRatio(bestSpeedupRatio),
+      cls: bestSpeedupRatio > 1 ? "positive" : "",
       note: summary.best_run_id === 1
         ? "Baseline remained optimal"
         : `Run #${summary.best_run_id}`,
@@ -235,7 +254,7 @@ function renderSummary(data) {
     {
       label: "Search time",
       value: fmtSeconds(summary.search_spent_seconds),
-      note: `${Number(summary.improved_runs || 0)} faster · ${invalid} over threshold`,
+      note: `${Number(summary.improved_runs || 0)} above 1.0× · ${invalid} over threshold`,
     },
     {
       label: "Search space",
@@ -266,14 +285,6 @@ function strategyVariable(item) {
 
 function ownerKey(item) {
   return String(item.owner || item.kind || "other");
-}
-
-function formatMultiplier(value) {
-  if (!Number.isFinite(value)) return "—";
-  const rounded = Math.abs(value - Math.round(value)) < 1e-9
-    ? String(Math.round(value))
-    : value.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
-  return `${rounded}×`;
 }
 
 function formatLogErrorTick(value) {
@@ -376,7 +387,7 @@ function renderRddStrategy(container, strategy) {
     return `<line class="rdd-grid" x1="${px.toFixed(2)}" x2="${px.toFixed(2)}" ` +
       `y1="${margin.top}" y2="${height - margin.bottom}"></line>` +
       `<text class="rdd-axis-label" x="${px.toFixed(2)}" y="${height - margin.bottom + 18}" ` +
-      `text-anchor="middle">${formatMultiplier(tick)}</text>`;
+      `text-anchor="middle">${fmtSpeedupRatio(tick)}</text>`;
   }).join("");
 
   const noSpeedupX = x(1);
@@ -418,7 +429,7 @@ function renderRddStrategy(container, strategy) {
         `r="6" fill="${color}"></circle>`;
     }
     const aria = `Run element ${point.display_label || point.label}: ` +
-      `relative error ${fmtError(point.error)}, speedup ${formatMultiplier(point.speedup)}`;
+      `relative error ${fmtError(point.error)}, Speedup Ratio ${fmtSpeedupRatio(point.speedup)}`;
     const hitArea = `<circle class="rdd-hit" cx="${px.toFixed(2)}" cy="${py.toFixed(2)}" ` +
       `r="14" fill="transparent"></circle>`;
     return `<g class="rdd-point-group" data-index="${point.index}" tabindex="0" ` +
@@ -443,7 +454,7 @@ function renderRddStrategy(container, strategy) {
       moreOwners +
       `<span><i class="line-swatch threshold"></i>error threshold</span>` +
       allDoubleLegend +
-      `<span><i class="line-swatch baseline"></i>no speedup</span>` +
+      `<span><i class="line-swatch baseline"></i>Speedup Ratio = 1.0×</span>` +
     `</div>`;
 
   container.innerHTML =
@@ -455,7 +466,7 @@ function renderRddStrategy(container, strategy) {
         `<line class="rdd-reference baseline" x1="${noSpeedupX.toFixed(2)}" ` +
           `x2="${noSpeedupX.toFixed(2)}" y1="${margin.top}" y2="${height - margin.bottom}"></line>` +
         `<text class="rdd-reference-label baseline" x="${(noSpeedupX + 6).toFixed(2)}" ` +
-          `y="${margin.top + 13}">no speedup</text>` +
+          `y="${margin.top + 13}">1.0×</text>` +
         thresholdLine +
         allDoubleLine +
         `<line class="rdd-axis" x1="${margin.left}" x2="${width - margin.right}" ` +
@@ -463,7 +474,7 @@ function renderRddStrategy(container, strategy) {
         `<line class="rdd-axis" x1="${margin.left}" x2="${margin.left}" ` +
           `y1="${margin.top}" y2="${height - margin.bottom}"></line>` +
         `<text class="rdd-axis-title" x="${margin.left + innerW / 2}" y="${height - 12}" ` +
-          `text-anchor="middle">Performance relevance: baseline time / lowered-config time (speedup ×)</text>` +
+          `text-anchor="middle">Speedup Ratio (baseline time / lowered-config time)</text>` +
         `<text class="rdd-axis-title" x="17" y="${margin.top + innerH / 2}" ` +
           `text-anchor="middle" transform="rotate(-90 17 ${margin.top + innerH / 2})">` +
           `Precision sensitivity: log10(relative final-output error)</text>` +
@@ -494,7 +505,7 @@ function renderRddStrategy(container, strategy) {
     cardTitle.textContent = point.display_label || point.label || point.key;
     cardLines[0].textContent = sourceText;
     cardLines[1].textContent =
-      `rel error ${fmtError(point.error)} · speedup ${formatMultiplier(point.speedup)}`;
+      `rel error ${fmtError(point.error)} · Speedup Ratio ${fmtSpeedupRatio(point.speedup)}`;
     cardLines[2].textContent =
       `sorted #${point.rank}` +
       (point.original_rank ? ` · original #${point.original_rank}` : "");
@@ -600,8 +611,8 @@ function renderTrajectory(data) {
   const runs = Array.isArray(data.runs) ? data.runs : [];
   const points = runs
     .map((run) => {
-      const acceleration = run.run_id === 1 ? 0 : finite(run.acc_rate);
-      return acceleration === null ? null : { ...run, acceleration };
+      const speedupRatio = runSpeedupRatio(run);
+      return speedupRatio === null ? null : { ...run, speedupRatio };
     })
     .filter(Boolean);
   const meta = $("#trajectory-meta");
@@ -612,16 +623,16 @@ function renderTrajectory(data) {
   }
 
   const width = 900, height = 300;
-  const margin = { left: 58, right: 18, top: 18, bottom: 38 };
+  const margin = { left: 78, right: 18, top: 18, bottom: 38 };
   const innerW = width - margin.left - margin.right;
   const innerH = height - margin.top - margin.bottom;
   const xValues = points.map((point) => point.run_id);
-  const yValues = points.map((point) => point.acceleration);
+  const yValues = points.map((point) => point.speedupRatio);
   const xMin = Math.min(...xValues);
   const xMax = Math.max(...xValues, xMin + 1);
-  let yMin = Math.min(0, ...yValues);
-  let yMax = Math.max(0, ...yValues);
-  const ySpread = Math.max(1, yMax - yMin);
+  let yMin = Math.min(1, ...yValues);
+  let yMax = Math.max(1, ...yValues);
+  const ySpread = Math.max(0.1, yMax - yMin);
   yMin -= ySpread * 0.12;
   yMax += ySpread * 0.12;
   const x = (value) => margin.left + (value - xMin) / (xMax - xMin) * innerW;
@@ -637,17 +648,17 @@ function renderTrajectory(data) {
 
   const ordered = points.slice().sort((a, b) => a.run_id - b.run_id);
   const trajectory = ordered
-    .map((point, index) => `${index ? "L" : "M"} ${x(point.run_id).toFixed(2)} ${y(point.acceleration).toFixed(2)}`)
+    .map((point, index) => `${index ? "L" : "M"} ${x(point.run_id).toFixed(2)} ${y(point.speedupRatio).toFixed(2)}`)
     .join(" ");
 
-  let best = 0;
-  let bestPath = `M ${x(ordered[0].run_id).toFixed(2)} ${y(0).toFixed(2)}`;
+  let best = 1;
+  let bestPath = `M ${x(ordered[0].run_id).toFixed(2)} ${y(1).toFixed(2)}`;
   for (const point of ordered.slice(1)) {
     if (
       (point.status === "improved" || point.status === "valid")
-      && point.acceleration > best
+      && point.speedupRatio > best
     ) {
-      best = point.acceleration;
+      best = point.speedupRatio;
       bestPath += ` H ${x(point.run_id).toFixed(2)} V ${y(best).toFixed(2)}`;
     }
   }
@@ -658,18 +669,18 @@ function renderTrajectory(data) {
     return `<line class="chart-grid" x1="${margin.left}" x2="${width - margin.right}" ` +
       `y1="${py.toFixed(2)}" y2="${py.toFixed(2)}"></line>` +
       `<text class="chart-label" x="${margin.left - 8}" y="${(py + 3).toFixed(2)}" ` +
-      `text-anchor="end">${fmtPercent(tick, false)}</text>`;
+      `text-anchor="end">${fmtSpeedupRatio(tick)}</text>`;
   }).join("");
   const xAxisTicks = xTicks.map((tick) => (
     `<text class="chart-label" x="${x(tick).toFixed(2)}" y="${height - 14}" ` +
     `text-anchor="middle">#${tick}</text>`
   )).join("");
   const pointNodes = ordered.map((point) => {
-    const px = x(point.run_id), py = y(point.acceleration);
+    const px = x(point.run_id), py = y(point.speedupRatio);
     const selected = point.run_id === STATE.selectedRunId ? " selected" : "";
     const statusLabel = point.status_label || STATUS_LABELS[point.status] || point.status;
     const title = `Run #${point.run_id} · ${statusLabel} · ` +
-      `${fmtPercent(point.acceleration)} · ${fmtSeconds(point.seconds)}`;
+      `Speedup Ratio ${fmtSpeedupRatio(point.speedupRatio)} · ${fmtSeconds(point.seconds)}`;
     return `<circle class="run-point ${esc(point.status)}${selected}" data-run-id="${point.run_id}" ` +
       `cx="${px.toFixed(2)}" cy="${py.toFixed(2)}" r="${point.status === "baseline" ? 5.5 : 5}">` +
       `<title>${esc(title)}</title></circle>`;
@@ -677,20 +688,25 @@ function renderTrajectory(data) {
 
   const peak = Math.max(...yValues);
   meta.textContent =
-    `${ordered.length} plotted · peak ${fmtPercent(peak)}` +
-    (runs.length > ordered.length ? ` · ${runs.length - ordered.length} without numeric acceleration` : "");
+    `${ordered.length} plotted · peak ${fmtSpeedupRatio(peak)}` +
+    (runs.length > ordered.length ? ` · ${runs.length - ordered.length} without numeric Speedup Ratio` : "");
 
   container.innerHTML =
-    `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Search acceleration trajectory">` +
+    `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Search Speedup Ratio trajectory">` +
       grid +
       `<line class="chart-axis" x1="${margin.left}" x2="${width - margin.right}" ` +
         `y1="${height - margin.bottom}" y2="${height - margin.bottom}"></line>` +
-      `<line class="chart-zero" x1="${margin.left}" x2="${width - margin.right}" ` +
-        `y1="${y(0).toFixed(2)}" y2="${y(0).toFixed(2)}"></line>` +
+      `<line class="chart-baseline" x1="${margin.left}" x2="${width - margin.right}" ` +
+        `y1="${y(1).toFixed(2)}" y2="${y(1).toFixed(2)}"></line>` +
+      `<text class="chart-reference-label" x="${width - margin.right}" ` +
+        `y="${(y(1) - 6).toFixed(2)}" text-anchor="end">1.0×</text>` +
       xAxisTicks +
       `<path class="trajectory-line" d="${trajectory}"></path>` +
       `<path class="best-line" d="${bestPath}"></path>` +
       pointNodes +
+      `<text class="chart-axis-title" x="15" y="${margin.top + innerH / 2}" ` +
+        `text-anchor="middle" transform="rotate(-90 15 ${margin.top + innerH / 2})">` +
+        `Speedup Ratio</text>` +
       `<text class="chart-label" x="${margin.left + innerW / 2}" y="${height - 2}" ` +
         `text-anchor="middle">Evaluation order</text>` +
     `</svg>`;
@@ -751,13 +767,13 @@ function renderLineage(data) {
   const bestId = data.summary?.best_run_id;
   container.innerHTML = groups.map((group) => {
     const nodes = group.runs.map((run) => {
-      const acceleration = finite(run.acc_rate);
+      const speedupRatio = runSpeedupRatio(run);
       const statusLabel = run.status_label || STATUS_LABELS[run.status] || run.status;
-      const caption = acceleration === null ? statusLabel : fmtPercent(acceleration);
+      const caption = speedupRatio === null ? statusLabel : fmtSpeedupRatio(speedupRatio);
       const selected = run.run_id === STATE.selectedRunId ? " selected" : "";
       const best = run.run_id === bestId ? " best" : "";
       const title = `Run #${run.run_id}\n${statusLabel}\n` +
-        `Acceleration: ${fmtPercent(acceleration)}\nChanges: ${run.changes?.length || 0}`;
+        `Speedup Ratio: ${fmtSpeedupRatio(speedupRatio)}\nChanges: ${run.changes?.length || 0}`;
       return `<button type="button" class="run-node ${esc(run.status)}${best}${selected}" ` +
         `data-run-id="${run.run_id}" aria-label="${esc(title)}" title="${esc(title)}">` +
           `<span class="node-ring">` +
@@ -794,7 +810,7 @@ function renderBestConfig(data) {
   const facts =
     `<div class="best-summary">` +
       `<div class="best-fact"><span>Best run</span><strong>#${best.run_id}</strong></div>` +
-      `<div class="best-fact"><span>Acceleration</span><strong>${esc(fmtPercent(data.summary?.best_acc_rate))}</strong></div>` +
+      `<div class="best-fact"><span>Speedup Ratio</span><strong>${esc(fmtSpeedupRatio(runSpeedupRatio(best)))}</strong></div>` +
       `<div class="best-fact"><span>Runtime</span><strong>${esc(fmtSeconds(data.summary?.best_seconds))}</strong></div>` +
     `</div>`;
   const body = best.changes?.length
@@ -822,7 +838,7 @@ function renderDetail(data) {
   status.innerHTML = statusBadge(run);
   const facts = [
     ["Parent", `#${run.parent || 0}`],
-    ["Acceleration", fmtPercent(run.acc_rate)],
+    ["Speedup Ratio", fmtSpeedupRatio(runSpeedupRatio(run))],
     ["Runtime", fmtSeconds(run.seconds)],
     ["Compile time", fmtSeconds(run.compile_seconds)],
     ["Rel. error", fmtError(run.rel_err, run)],
@@ -895,7 +911,7 @@ function renderTable(data) {
         `<td class="mono">#${run.run_id}</td>` +
         `<td class="mono">#${run.parent || 0}</td>` +
         `<td>${statusBadge(run)}</td>` +
-        `<td class="num mono">${esc(fmtPercent(run.acc_rate))}</td>` +
+        `<td class="num mono">${esc(fmtSpeedupRatio(runSpeedupRatio(run)))}</td>` +
         `<td class="num mono">${esc(fmtSeconds(run.seconds))}</td>` +
         `<td class="num mono">${esc(fmtError(run.rel_err, run))}</td>` +
         `<td class="changes-cell" title="${esc(fullChanges)}">${esc(preview)}</td>` +

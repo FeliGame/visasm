@@ -379,6 +379,7 @@ def test_build_perci_report_parses_history_and_precision_counts(tmp_path):
         "baseline_run_id": 1,
         "best_run_id": 2,
         "best_acc_rate": 25.0,
+        "best_speedup_ratio": 1.25,
         "baseline_seconds": 1e-3,
         "best_seconds": 8e-4,
         "best_rel_err": 1e-8,
@@ -391,6 +392,9 @@ def test_build_perci_report_parses_history_and_precision_counts(tmp_path):
     ]
     assert [run["status_label"] for run in report["runs"]] == [
         "Baseline", "Faster", "Exceeds threshold", "Timeout",
+    ]
+    assert [run["speedup_ratio"] for run in report["runs"]] == [
+        1.0, 1.25, 1.4, None,
     ]
     assert report["runs"][1]["changes"] == [{
         "key": "local.kernel.0.type",

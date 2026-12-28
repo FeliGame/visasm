@@ -232,7 +232,15 @@ button { font: inherit; }
 }
 .chart-grid { stroke: #e5e9ef; stroke-width: 1; }
 .chart-axis { stroke: #9eabbc; stroke-width: 1; }
-.chart-zero { stroke: #9eabbc; stroke-width: 1; stroke-dasharray: 4 4; }
+.chart-baseline { stroke: #778397; stroke-width: 1.2; stroke-dasharray: 5 4; }
+.chart-reference-label {
+  fill: #667387;
+  font: 10px var(--mono);
+}
+.chart-axis-title {
+  fill: #37475b;
+  font: 11px var(--sans);
+}
 .chart-label {
   fill: #6a7789;
   font: 10px var(--mono);
