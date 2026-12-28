@@ -502,56 +502,6 @@ h2, p { margin: 0; }
   white-space: nowrap;
 }
 #export-report { display: inline-flex; align-items: center; }
-.perci-toolbar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px 0 6px;
-}
-.perci-toolbar-status {
-  max-width: 230px;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.perci-toolbar-status.complete { color: #197040; }
-.perci-toolbar-status.complete::before { content: "✓ "; font-weight: 700; }
-.perci-toolbar-status.failed { color: #b42318; }
-.perci-search-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-width: 68px;
-  min-height: 25px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 3px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.perci-search-button:hover:enabled { background: var(--accent-hover); }
-.perci-search-button:disabled { opacity: .48; cursor: default; }
-.perci-search-button.running:disabled { opacity: 1; cursor: progress; }
-.perci-search-spinner {
-  display: none;
-  width: 11px;
-  height: 11px;
-  border: 2px solid #ffffff66;
-  border-top-color: #fff;
-  border-radius: 50%;
-  animation: tab-spin .8s linear infinite;
-}
-.perci-search-button.running .perci-search-spinner { display: inline-block; }
-@media (prefers-reduced-motion: reduce) {
-  .perci-search-spinner { animation: none; }
-}
 .report-views { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .report-views iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: #fff; }
 .perci-views { flex: 1; min-width: 0; min-height: 0; display: flex; }
@@ -705,7 +655,6 @@ h2, p { margin: 0; }
   }
   .workbench { width: 100%; }
   #viewer-name { display: none; }
-  .perci-toolbar-status { max-width: 145px; }
 }
 
 @media (max-width: 520px) {
@@ -714,7 +663,5 @@ h2, p { margin: 0; }
   .editor-tab { max-width: 210px; }
   .editor-tab-main { padding: 0 5px 0 9px; }
   .editor-action { padding: 0 6px; }
-  .perci-toolbar { gap: 4px; padding-right: 4px; }
-  .perci-toolbar-status { display: none; }
   .console { height: 42vh; }
 }

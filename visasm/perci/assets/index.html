@@ -8,13 +8,21 @@
   <script defer src="/perci/perci.js"></script>
 </head>
 <body>
+  <header class="perci-heading">
+    <div class="perci-heading-copy">
+      <h1>Perci-Tuner search</h1>
+      <p id="profile-context">Loading Profile context…</p>
+    </div>
+    <div class="perci-heading-actions">
+      <span class="run-state" id="run-status" role="status" hidden></span>
+      <button class="search-button" id="search-button" type="button" disabled>
+        <span class="search-spinner" aria-hidden="true"></span>
+        <span id="search-button-label">Search</span>
+      </button>
+    </div>
+  </header>
+
   <main class="perci-main">
-    <header class="perci-heading">
-      <div>
-        <h1>Perci-Tuner search</h1>
-        <p id="profile-context">Loading Profile context…</p>
-      </div>
-    </header>
     <p id="context-error" class="context-error" role="alert" hidden></p>
 
     <form id="perci-form" novalidate>
@@ -165,7 +173,7 @@
       </section>
     </form>
 
-    <p class="output-note">Search output is streamed to the workspace <strong>Run output</strong> panel.</p>
+    <p class="output-note">Search output is streamed to <strong>Run output</strong>; completion opens a visual results tab.</p>
   </main>
 </body>
 </html>

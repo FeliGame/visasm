@@ -18,6 +18,9 @@ const mxp = byId("mxp");
 const shuffled = byId("shuffled");
 const refreshPreprocess = byId("refresh-preprocess");
 const allControls = [...form.querySelectorAll("input, select")];
+const searchButton = byId("search-button");
+const searchButtonLabel = byId("search-button-label");
+const runStatus = byId("run-status");
 let running = false;
 
 const hasParent = window.parent !== window;
@@ -83,10 +86,18 @@ function validateForm() {
 }
 
 function notifyControls() {
-  postToParent("visasm:perci-control", {
-    ready: !running && validateForm(),
-    algorithm: currentAlgorithm(),
-  });
+  const ready = !running && validateForm();
+  const algorithm = currentAlgorithm();
+  searchButton.disabled = !ready;
+  searchButton.classList.toggle("running", running);
+  searchButton.setAttribute("aria-busy", String(running));
+  searchButtonLabel.textContent = running ? "Searching" : "Search";
+  searchButton.title = running
+    ? `Perci-Tuner ${algorithm || "search"} is running`
+    : ready
+      ? "Start Perci-Tuner search"
+      : "Enter a valid required error threshold before searching";
+  searchButton.setAttribute("aria-label", searchButton.title);
 }
 
 function collectSearchOptions() {
@@ -133,10 +144,42 @@ function publishRunState(state, { algorithm = currentAlgorithm(), message = "", 
   });
 }
 
+function formatTimestamp(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (part) => String(part).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function setRunStatus(state, message = "", timestamp = null) {
+  runStatus.className = "run-state" + (state ? " " + state : "");
+  runStatus.hidden = !state;
+  runStatus.textContent = message;
+  runStatus.removeAttribute("title");
+  if (state === "complete") {
+    const formatted = formatTimestamp(timestamp) || timestamp || "";
+    runStatus.textContent = formatted ? `Complete · ${formatted}` : "Complete";
+    if (timestamp) runStatus.title = `Perci-Tuner search completed at ${timestamp}`;
+  } else if (state === "failed") {
+    runStatus.title = message || "Perci-Tuner search failed";
+  } else if (state === "cancelled") {
+    runStatus.title = message || "Perci-Tuner search was stopped";
+  }
+}
+
 function finishRun(state, { algorithm, message = "", timestamp = null }) {
   running = false;
   form.setAttribute("aria-busy", "false");
   setControlsDisabled(false);
+  const statusMessage = state === "complete"
+    ? "Complete"
+    : state === "cancelled"
+      ? "Stopped"
+      : state === "failed"
+        ? "Failed"
+        : "";
+  setRunStatus(state, statusMessage, timestamp);
   publishRunState(state, {
     algorithm,
     message,
@@ -165,6 +208,15 @@ async function monitor(run) {
       message: failed ? "Perci-Tuner search failed; inspect Run output." : "",
       timestamp: result.updated_at || new Date().toISOString(),
     });
+    if (result.state === "complete") {
+      postToParent("visasm:perci-complete", {
+        job_id: run.id,
+        algorithm: run.algorithm,
+        functions: selectedFunctions,
+        title: profileTitle,
+        timestamp: result.updated_at || new Date().toISOString(),
+      });
+    }
   } catch (error) {
     postToParent("visasm:perci-output", {
       text: "\n[Perci-Tuner] " + error.message + "\n",
@@ -191,7 +243,8 @@ async function startSearch() {
   running = true;
   form.setAttribute("aria-busy", "true");
   setControlsDisabled(true);
-  postToParent("visasm:perci-control", { ready: false, algorithm });
+  setRunStatus("running", `Running ${algorithm || "Perci-Tuner"}`);
+  notifyControls();
   publishRunState("running", { algorithm });
 
   let result;
@@ -252,16 +305,17 @@ function init() {
     event.preventDefault();
     startSearch();
   });
-  window.addEventListener("message", (event) => {
+  form.addEventListener("keydown", (event) => {
     if (
-      !hasParent
-      || event.source !== window.parent
-      || event.origin !== window.location.origin
-      || !event.data
-      || event.data.type !== "visasm:perci-search"
-    ) return;
-    startSearch();
+      event.key === "Enter"
+      && !event.isComposing
+      && event.target.matches('input[type="text"], input[type="number"]')
+    ) {
+      event.preventDefault();
+      startSearch();
+    }
   });
+  searchButton.addEventListener("click", () => startSearch());
   notifyControls();
 }
 

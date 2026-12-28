@@ -94,6 +94,7 @@ def start_perci_job(workspace, options: dict):
     job.metadata = {
         **prepared.metadata,
         "report_id": report_id,
+        "profile_title": profile_job.metadata.get("title") or "Profile",
         "algorithm": algorithm,
         "selected_functions": selected,
     }

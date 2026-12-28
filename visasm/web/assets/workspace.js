@@ -446,7 +446,6 @@ function renderSourceContent(tab) {
 function updateEditorChrome(tab = activeTab()) {
   const showSource = tab?.kind === "source";
   const showReport = tab?.kind === "report";
-  const showPerci = tab?.kind === "perci";
   const name = byId("viewer-name");
   name.textContent = showSource ? tab.source.path : "";
   name.title = name.textContent;
@@ -461,48 +460,6 @@ function updateEditorChrome(tab = activeTab()) {
   const download = byId("export-report");
   download.hidden = !showReport;
   if (showReport) download.href = tab.report.url + "?download=1";
-
-  byId("perci-toolbar").hidden = !showPerci;
-  if (showPerci) renderPerciToolbar(tab);
-}
-
-function renderPerciToolbar(tab) {
-  const state = tab.perciState || {};
-  const button = byId("perci-search");
-  const label = byId("perci-search-label");
-  const statusLabel = byId("perci-toolbar-status");
-  const running = Boolean(state.running);
-  button.disabled = !state.ready || running;
-  button.classList.toggle("running", running);
-  button.setAttribute("aria-busy", String(running));
-  label.textContent = running ? "Searching" : "Search";
-  button.title = running
-    ? `Perci-Tuner ${state.algorithm || "search"} is running`
-    : state.ready
-      ? "Start Perci-Tuner search"
-      : "Enter a valid required error threshold before searching";
-  button.setAttribute("aria-label", button.title);
-
-  statusLabel.className = "perci-toolbar-status";
-  statusLabel.hidden = true;
-  statusLabel.textContent = "";
-  statusLabel.removeAttribute("title");
-  if (state.state === "complete" && state.finishedAt) {
-    const formatted = formatRecordTime(state.finishedAt) || state.finishedAt;
-    statusLabel.textContent = `Complete · ${formatted}`;
-    statusLabel.title = `Perci-Tuner search completed at ${state.finishedAt}`;
-    statusLabel.classList.add("complete");
-    statusLabel.hidden = false;
-  } else if (state.state === "failed") {
-    statusLabel.textContent = "Failed";
-    statusLabel.title = state.message || "Perci-Tuner search failed";
-    statusLabel.classList.add("failed");
-    statusLabel.hidden = false;
-  } else if (state.state === "cancelled") {
-    statusLabel.textContent = "Stopped";
-    statusLabel.title = state.message || "Perci-Tuner search was stopped";
-    statusLabel.hidden = false;
-  }
 }
 
 function activateTab(id) {
@@ -519,10 +476,10 @@ function activateTab(id) {
   preview = next?.kind === "source" ? next.source : null;
   byId("source-view").hidden = next?.kind !== "source";
   byId("report-views").hidden = next?.kind !== "report";
-  byId("perci-views").hidden = next?.kind !== "perci";
+  byId("perci-views").hidden = next?.kind !== "perci" && next?.kind !== "perci-result";
   byId("empty-view").hidden = Boolean(next);
   for (const tab of editorTabs.values()) {
-    if (tab.kind === "report" || tab.kind === "perci") {
+    if (tab.kind === "report" || tab.kind === "perci" || tab.kind === "perci-result") {
       tab.frame.hidden = tab.id !== activeTabId;
     }
   }
@@ -538,7 +495,9 @@ function closeEditorTab(id) {
   if (!tab) return;
   const index = tabOrder.indexOf(id);
   const wasActive = activeTabId === id;
-  if (tab.kind === "report" || tab.kind === "perci") tab.frame.remove();
+  if (tab.kind === "report" || tab.kind === "perci" || tab.kind === "perci-result") {
+    tab.frame.remove();
+  }
   editorTabs.delete(id);
   if (index >= 0) tabOrder.splice(index, 1);
   if (!wasActive) {
@@ -615,14 +574,54 @@ function openPerciTab(reportTab, functions) {
     tooltip: `${title} · ${functions.join(", ")}`,
     reportId,
     frame,
-    perciState: {
-      ready: false,
-      running: false,
-      state: "idle",
-      algorithm: "",
-      finishedAt: null,
-      message: "",
-    },
+  };
+  editorTabs.set(id, tab);
+  tabOrder.push(id);
+  activateTab(id);
+}
+
+async function openPerciResultTab(sourceTab, data) {
+  const jobId = typeof data.job_id === "string" ? data.job_id : "";
+  if (!jobId) return;
+  const id = `perci-result:${jobId}`;
+  const existing = editorTabs.get(id);
+  if (existing) {
+    activateTab(id);
+    return;
+  }
+  const algorithm = typeof data.algorithm === "string" ? data.algorithm : "";
+  const profileTitle = typeof data.title === "string" ? data.title : "";
+  let profileLabel = profileTitle.replace(/^Profile\s+/, "").trim();
+  profileLabel = profileLabel.replace(/^\((.*)\)$/, "$1");
+  const titleParts = [profileLabel, algorithm].filter(Boolean);
+  const title = titleParts.length
+    ? `Perci-Tuner Results (${titleParts.join(" · ")})`
+    : "Perci-Tuner Results";
+  const params = new URLSearchParams({ job_id: jobId });
+  if (profileTitle) params.set("title", profileTitle);
+  if (algorithm) params.set("algorithm", algorithm);
+  const url = "perci-report?" + params.toString();
+  try {
+    const response = await fetch(url, { cache: "no-store" });
+    if (!response.ok) throw new Error("Perci-Tuner result page is unavailable");
+  } catch {
+    status("Restart visasm serve to load the Perci-Tuner results page", true);
+    return;
+  }
+  const frame = document.createElement("iframe");
+  frame.className = "perci-result-frame";
+  frame.title = title;
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+  frame.hidden = true;
+  frame.src = url;
+  byId("perci-views").appendChild(frame);
+  const tab = {
+    id,
+    kind: "perci-result",
+    title,
+    tooltip: `${title} · ${sourceTab.title}`,
+    reportId: sourceTab.reportId,
+    frame,
   };
   editorTabs.set(id, tab);
   tabOrder.push(id);
@@ -941,28 +940,15 @@ window.addEventListener("message", (event) => {
   if (event.origin !== window.location.origin) return;
   const tab = perciTabForSource(event.source);
   if (!tab) return;
-  const state = tab.perciState;
 
-  if (data.type === "visasm:perci-control") {
-    state.ready = data.ready === true;
-    state.algorithm = typeof data.algorithm === "string" ? data.algorithm : "";
-    if (activeTabId === tab.id) renderPerciToolbar(tab);
-  } else if (data.type === "visasm:perci-run-state") {
+  if (data.type === "visasm:perci-run-state") {
     const nextState = ["running", "complete", "failed", "cancelled"].includes(data.state)
       ? data.state
       : "";
     if (!nextState) return;
-    state.running = nextState === "running";
-    state.state = nextState;
-    if (typeof data.algorithm === "string") state.algorithm = data.algorithm;
-    state.message = typeof data.message === "string" ? data.message : "";
-    state.finishedAt = nextState === "running"
-      ? null
-      : (typeof data.timestamp === "string" && data.timestamp
-          ? data.timestamp
-          : new Date().toISOString());
+    const algorithm = typeof data.algorithm === "string" ? data.algorithm : "";
     if (nextState === "running") {
-      status(`Searching Perci-Tuner${state.algorithm ? ` (${state.algorithm})` : ""}…`);
+      status(`Searching Perci-Tuner${algorithm ? ` (${algorithm})` : ""}…`);
     } else if (nextState === "complete") {
       status("Perci-Tuner search complete");
     } else {
@@ -971,7 +957,6 @@ window.addEventListener("message", (event) => {
         nextState === "failed"
       );
     }
-    if (activeTabId === tab.id) renderPerciToolbar(tab);
   } else if (data.type === "visasm:perci-output-reset") {
     resetRunOutput();
     setConsole(true, "output");
@@ -980,6 +965,8 @@ window.addEventListener("message", (event) => {
       appendRunOutput(data.text);
       setConsole(true, "output");
     }
+  } else if (data.type === "visasm:perci-complete") {
+    openPerciResultTab(tab, data);
   }
 });
 
@@ -1145,18 +1132,6 @@ byId("show-terminal").addEventListener("click", () => setConsole(true, "terminal
 byId("show-output").addEventListener("click", () => setConsole(true, "output"));
 byId("compiler-command").addEventListener("input", (event) => {
   event.target.dataset.edited = "true";
-});
-byId("perci-search").addEventListener("click", () => {
-  const tab = activeTab();
-  if (
-    tab?.kind !== "perci"
-    || !tab.perciState?.ready
-    || tab.perciState.running
-  ) return;
-  tab.frame.contentWindow?.postMessage(
-    { type: "visasm:perci-search" },
-    window.location.origin
-  );
 });
 byId("source-view").addEventListener("mouseover", (event) => {
   highlightSourceHeatGroup(event.target.closest(".source-line.has-heat"));

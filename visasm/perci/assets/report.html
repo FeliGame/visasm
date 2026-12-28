@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VISASM Perci-Tuner Results</title>
+  <link rel="stylesheet" href="/perci/report.css">
+  <script defer src="/perci/report.js"></script>
+</head>
+<body>
+  <header class="result-header">
+    <div class="result-heading">
+      <h1>Perci-Tuner Results</h1>
+      <p id="result-context">Loading search results…</p>
+    </div>
+    <div class="result-header-meta">
+      <span class="algorithm-badge" id="algorithm-badge" hidden></span>
+      <time id="completed-at" hidden></time>
+    </div>
+  </header>
+
+  <main class="result-main">
+    <div class="state-card" id="loading">Loading search results…</div>
+    <div class="state-card error" id="error" role="alert" hidden></div>
+
+    <div id="content" hidden>
+      <section class="summary-grid" id="summary" aria-label="Search summary"></section>
+
+      <section class="card" id="strategy-card" aria-labelledby="strategy-title" hidden>
+        <header class="card-head">
+          <div>
+            <h2 id="strategy-title"></h2>
+            <p id="strategy-description"></p>
+          </div>
+          <span class="card-meta" id="strategy-meta"></span>
+        </header>
+        <div id="strategy-content"></div>
+      </section>
+
+      <section class="card" aria-labelledby="trajectory-title">
+        <header class="card-head">
+          <div>
+            <h2 id="trajectory-title">Search trajectory</h2>
+            <p>Acceleration for each evaluated configuration, with the best-so-far boundary.</p>
+          </div>
+          <span class="card-meta" id="trajectory-meta"></span>
+        </header>
+        <div class="chart" id="trajectory"></div>
+      </section>
+
+      <div class="analysis-grid">
+        <section class="card" aria-labelledby="lineage-title">
+          <header class="card-head">
+            <div>
+              <h2 id="lineage-title">Search generations</h2>
+              <p>Configurations grouped by parent. Each ring shows its final precision composition.</p>
+            </div>
+          </header>
+          <div class="lineage-wrap" id="lineage"></div>
+          <p class="card-note" id="lineage-note" hidden></p>
+          <div class="precision-legend" aria-label="Precision colors">
+            <span><i class="legend-dot fp16"></i>FP16</span>
+            <span><i class="legend-dot float"></i>Float</span>
+            <span><i class="legend-dot double"></i>Double</span>
+            <span><i class="legend-dot long-double"></i>Long double</span>
+            <span><i class="legend-dot unknown"></i>Unknown</span>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="best-title">
+          <header class="card-head">
+            <div>
+              <h2 id="best-title">Best configuration</h2>
+              <p>The fastest configuration that stayed within the requested error threshold.</p>
+            </div>
+          </header>
+          <div id="best-config"></div>
+        </section>
+      </div>
+
+      <section class="card" aria-labelledby="detail-title">
+        <header class="card-head detail-head">
+          <h2 id="detail-title">Run</h2>
+          <div id="detail-status"></div>
+        </header>
+        <div id="run-detail"></div>
+      </section>
+
+      <section class="card" aria-labelledby="table-title">
+        <header class="card-head table-head">
+          <div>
+            <h2 id="table-title">Evaluated configurations</h2>
+            <p>Complete search history in evaluation order.</p>
+          </div>
+          <div class="filter-group" id="run-filters" role="group" aria-label="Filter evaluations"></div>
+        </header>
+        <div class="table-wrap">
+          <table class="run-table">
+            <thead>
+              <tr>
+                <th scope="col">Run</th>
+                <th scope="col">Parent</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="num">Acceleration</th>
+                <th scope="col" class="num">Runtime</th>
+                <th scope="col" class="num">Rel. error</th>
+                <th scope="col">Changes</th>
+              </tr>
+            </thead>
+            <tbody id="run-table-body"></tbody>
+          </table>
+        </div>
+        <p class="card-note" id="table-note" hidden></p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

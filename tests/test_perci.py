@@ -1,5 +1,7 @@
+import csv
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,6 +12,7 @@ from visasm.perci.runner import (
     prepare_perci_commands,
     select_function_names,
 )
+from visasm.perci.report import build_perci_report
 from visasm.perci.service import start_perci_job
 from visasm.web.workspace import AnalysisJob, Workspace
 
@@ -47,6 +50,69 @@ def _fake_perci_root(tmp_path):
         "(out / 'sorted_partition.json').write_text(json.dumps([]))\n"
     )
     return root
+
+
+def _minimal_report_job(tmp_path, algorithm, log_text):
+    job_dir = tmp_path / f"job-{algorithm.lower()}"
+    work_dir = job_dir / "perci"
+    config_dir = work_dir / "config"
+    config_dir.mkdir(parents=True)
+    sources_dir = work_dir / "sources"
+    sources_dir.mkdir()
+    (sources_dir / "demo.c").write_text(
+        "void kernel(void) {\n"
+        "    double s = 0.0;\n"
+        "    double t = 1.0;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    baseline = {
+        "global": [],
+        "local": {
+            "kernel": [
+                {
+                    "type": "double", "name": "s", "file": "sources/demo.c",
+                    "line": 2, "column": 5,
+                },
+                {
+                    "type": "double", "name": "t", "file": "sources/demo.c",
+                    "line": 3, "column": 5,
+                },
+            ]
+        },
+        "structs": {},
+        "calls": {},
+    }
+    (config_dir / "1.json").write_text(json.dumps(baseline))
+    (work_dir / "config.json").write_text(json.dumps(baseline))
+    with (work_dir / "run_history.csv").open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=[
+            "run_id", "parent", "acc_rate", "seconds", "compile_seconds",
+            "rel_err", "result", "changes",
+        ])
+        writer.writeheader()
+        writer.writerow({
+            "run_id": 1, "parent": 1, "acc_rate": "inf%",
+            "seconds": "1e-3", "compile_seconds": "2e-2",
+            "rel_err": "inf", "result": "0x1.0p+0", "changes": "{}",
+        })
+    log = job_dir / "output.log"
+    log.write_text(log_text, encoding="utf-8")
+    job = SimpleNamespace(
+        id="job",
+        directory=job_dir,
+        log=log,
+        updated_at="2026-12-27T02:15:30+00:00",
+        metadata={
+            "work_dir": str(work_dir),
+            "config": str(work_dir / "config.json"),
+            "algorithm": algorithm,
+            "selected_functions": ["kernel"],
+            "profile_title": "demo",
+            "search_options": {"threshold": "1e-6"},
+        },
+    )
+    return job, work_dir
 
 
 def test_normalize_function_and_algorithm_names():
@@ -211,6 +277,309 @@ def test_prepare_perci_commands_applies_search_controls(tmp_path):
     ):
         assert flag in search
     assert prepared.metadata["search_options"]["threshold"] == 1e-17
+
+
+def test_build_perci_report_parses_history_and_precision_counts(tmp_path):
+    job_dir = tmp_path / "job"
+    work_dir = job_dir / "perci"
+    config_dir = work_dir / "config"
+    config_dir.mkdir(parents=True)
+    sources_dir = work_dir / "sources"
+    sources_dir.mkdir()
+    (sources_dir / "demo.c").write_text(
+        "void kernel(void) {\n"
+        "    double s = 0.0;\n"
+        "    double acc = 1.0;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    baseline = {
+        "global": [],
+        "local": {
+            "kernel": [
+                {
+                    "type": "double", "name": "s", "file": "sources/demo.c",
+                    "line": 2, "column": 5,
+                },
+                {
+                    "type": "double", "name": "acc", "file": "sources/demo.c",
+                    "line": 3, "column": 5,
+                },
+            ]
+        },
+        "structs": {},
+        "calls": {},
+    }
+    (config_dir / "1.json").write_text(json.dumps(baseline))
+    (work_dir / "config.json").write_text(json.dumps(baseline))
+    history = work_dir / "run_history.csv"
+    with history.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=[
+            "run_id", "parent", "acc_rate", "seconds", "compile_seconds",
+            "rel_err", "result", "changes",
+        ])
+        writer.writeheader()
+        writer.writerow({
+            "run_id": 1, "parent": 1, "acc_rate": "inf%",
+            "seconds": "1e-3", "compile_seconds": "2e-2",
+            "rel_err": "inf", "result": "0x1.0p+0", "changes": "{}",
+        })
+        writer.writerow({
+            "run_id": 2, "parent": 1, "acc_rate": "25.0%",
+            "seconds": "8e-4", "compile_seconds": "2e-2",
+            "rel_err": "1e-8", "result": "0x1.0p+0",
+            "changes": "{'local.kernel.0.type': 'double->float'}",
+        })
+        writer.writerow({
+            "run_id": 3, "parent": 1, "acc_rate": "40.0%",
+            "seconds": "6e-4", "compile_seconds": "2e-2",
+            "rel_err": "1e-2", "result": "0x1.1p+0",
+            "changes": "{'local.kernel.1.type': 'double->float'}",
+        })
+        writer.writerow({
+            "run_id": 4, "parent": 2, "acc_rate": "nan%",
+            "seconds": "inf", "compile_seconds": "2e-2",
+            "rel_err": "inf", "result": "TIMEOUT",
+            "changes": "{'local.kernel.1.type': 'double->float'}",
+        })
+    log = job_dir / "output.log"
+    log.write_text(
+        "Search spent: 1.25e-01s\n"
+        "Search space size: 2\n"
+        "Optimized config index [ 2 ] saved in config/ IR/ exec/\n"
+        "Optimized cost: 8e-4 s\n"
+        "Original time: 1e-3 s\n"
+        "Acc rate: 25.0 %\n",
+        encoding="utf-8",
+    )
+    job = SimpleNamespace(
+        id="job123",
+        directory=job_dir,
+        log=log,
+        updated_at="2026-12-27T02:15:30+00:00",
+        metadata={
+            "work_dir": str(work_dir),
+            "config": str(work_dir / "config.json"),
+            "algorithm": "DD",
+            "selected_functions": ["kernel"],
+            "profile_title": "demo",
+            "search_options": {"threshold": "1e-6"},
+        },
+    )
+
+    report = build_perci_report(job)
+
+    assert report["history_available"] is True
+    assert report["summary"] == {
+        "total_runs": 4,
+        "valid_runs": 2,
+        "improved_runs": 1,
+        "invalid_runs": 1,
+        "failed_runs": 1,
+        "baseline_run_id": 1,
+        "best_run_id": 2,
+        "best_acc_rate": 25.0,
+        "baseline_seconds": 1e-3,
+        "best_seconds": 8e-4,
+        "best_rel_err": 1e-8,
+        "threshold": 1e-6,
+        "search_spent_seconds": 0.125,
+        "search_space_size": 2,
+    }
+    assert [run["status"] for run in report["runs"]] == [
+        "baseline", "improved", "invalid", "failed",
+    ]
+    assert [run["status_label"] for run in report["runs"]] == [
+        "Baseline", "Faster", "Exceeds threshold", "Timeout",
+    ]
+    assert report["runs"][1]["changes"] == [{
+        "key": "local.kernel.0.type",
+        "label": "kernel.s",
+        "display_label": "[kernel.s]",
+        "source": {
+            "file": "demo.c",
+            "path": "sources/demo.c",
+            "line": 2,
+            "column": 5,
+            "text": "double s = 0.0;",
+        },
+        "from": "double",
+        "to": "float",
+    }]
+    assert report["runs"][1]["precision_counts"] == {
+        "fp16": 0,
+        "float": 1,
+        "double": 1,
+        "long_double": 0,
+    }
+    assert report["best_changes"] == report["runs"][1]["changes"]
+
+
+def test_pedd_strategy_reports_pruned_variables_with_source(tmp_path):
+    job, _ = _minimal_report_job(
+        tmp_path,
+        "PEDD",
+        "Remove config with {'func': 'kernel', 'fvar_index': 0, "
+        "'name': 's', 'type': 'double'}\n",
+    )
+
+    strategy = build_perci_report(job)["strategy"]
+
+    assert strategy["kind"] == "pedd"
+    assert strategy["meta"] == "1 pruned variable"
+    assert strategy["items"] == [{
+        "key": "local.kernel.0",
+        "label": "kernel.s",
+        "display_label": "[kernel.s]",
+        "kind": "local",
+        "owner": "kernel",
+        "baseline_type": "double",
+        "source": {
+            "file": "demo.c",
+            "path": "sources/demo.c",
+            "line": 2,
+            "column": 5,
+            "text": "double s = 0.0;",
+        },
+        "candidate_type": "double",
+    }]
+
+
+def test_reordered_strategies_report_order_measurements_and_source(tmp_path):
+    log = (
+        ">>> Reordered-DD preprocessing spent: 7.50e-02s (measure)\n"
+        ">>> Reordered-DD: sorted 2 elements "
+        "(sequence similarity vs original order = 0.0000)\n"
+    )
+    job, work_dir = _minimal_report_job(tmp_path, "RDD_fast", log)
+    (work_dir / "reordered_dd_order.json").write_text(json.dumps({
+        "lowered": ["local.kernel.1", "local.kernel.0"],
+    }))
+    (work_dir / "reordered_dd_preprocess.json").write_text(json.dumps({
+        "original_order": ["local.kernel.0", "local.kernel.1"],
+        "measurements": {
+            "local.kernel.0": {"relative_error": 2e-8, "speedup": 0.2},
+            "local.kernel.1": {"relative_error": 1e-8, "speedup": 0.1},
+        },
+        "reference": {
+            "all_double": {"relative_error": 0.0, "speedup": 0.206},
+        },
+    }))
+
+    strategy = build_perci_report(job)["strategy"]
+
+    assert strategy["kind"] == "rdd_fast"
+    assert strategy["similarity"] == 0.0
+    assert strategy["preprocess_seconds"] == 0.075
+    assert strategy["cache"] == {
+        "status": "fresh",
+        "label": "Built fresh preprocessing",
+    }
+    assert strategy["threshold"] == 1e-6
+    assert strategy["reference"] == {
+        "all_double": {"relative_error": 0.0, "speedup": 0.206},
+    }
+    assert [item["display_label"] for item in strategy["items"]] == [
+        "[kernel.t]", "[kernel.s]",
+    ]
+    assert strategy["items"][0]["original_rank"] == 2
+    assert strategy["items"][0]["relative_error"] == 1e-8
+    assert strategy["items"][0]["source"]["file"] == "demo.c"
+
+
+def test_hidd_strategy_reports_partition_levels_and_topological_order(tmp_path):
+    job, work_dir = _minimal_report_job(tmp_path, "HIDD", "")
+    hifptuner = work_dir / "hifptuner"
+    hifptuner.mkdir()
+    (hifptuner / "sorted_partition.json").write_text(json.dumps([
+        {"kernel.s": 0, "kernel.t": 1},
+    ]))
+    (hifptuner / "topolOrder_pro.json").write_text(json.dumps([
+        "kernel.s", "kernel.t",
+    ]))
+    (hifptuner / "hifptuner_preprocess.json").write_text(json.dumps({
+        "dependency_pairs": 1,
+        "partition_nodes": 2,
+        "preprocess_seconds": 0.05,
+    }))
+
+    strategy = build_perci_report(job)["strategy"]
+
+    assert strategy["kind"] == "hidd"
+    assert strategy["stats"]["dependency_pairs"] == 1
+    assert strategy["cache"] == {
+        "status": "fresh",
+        "label": "Fresh preprocessing",
+    }
+    assert strategy["levels"] == [{
+        "level": 1,
+        "groups": [
+            {
+                "id": "0",
+                "items": [{
+                    "key": "kernel.s",
+                    "label": "kernel.s",
+                    "display_label": "[kernel.s]",
+                    "kind": "local",
+                    "owner": "kernel",
+                    "baseline_type": "double",
+                    "source": {
+                        "file": "demo.c",
+                        "path": "sources/demo.c",
+                        "line": 2,
+                        "column": 5,
+                        "text": "double s = 0.0;",
+                    },
+                }],
+            },
+            {
+                "id": "1",
+                "items": [{
+                    "key": "kernel.t",
+                    "label": "kernel.t",
+                    "display_label": "[kernel.t]",
+                    "kind": "local",
+                    "owner": "kernel",
+                    "baseline_type": "double",
+                    "source": {
+                        "file": "demo.c",
+                        "path": "sources/demo.c",
+                        "line": 3,
+                        "column": 5,
+                        "text": "double t = 1.0;",
+                    },
+                }],
+            },
+        ],
+    }]
+    assert [item["display_label"] for item in strategy["order"]] == [
+        "[kernel.s]", "[kernel.t]",
+    ]
+
+
+def test_reordered_cache_reuse_and_forced_refresh_markers(tmp_path):
+    cached_job, _ = _minimal_report_job(
+        tmp_path / "cached",
+        "RDD",
+        ">>> Reordered-DD: reusing cached preprocessing data\n",
+    )
+    forced_job, _ = _minimal_report_job(
+        tmp_path / "forced",
+        "RDD",
+        ">>> Reordered-DD: -refresh-preprocess enabled, rebuilding preprocessing\n",
+    )
+
+    cached = build_perci_report(cached_job)["strategy"]["cache"]
+    forced = build_perci_report(forced_job)["strategy"]["cache"]
+
+    assert cached == {
+        "status": "cached",
+        "label": "Reused cached preprocessing",
+    }
+    assert forced == {
+        "status": "forced_refresh",
+        "label": "Forced preprocessing refresh",
+    }
 
 
 def test_workspace_start_perci_uses_isolated_service(tmp_path, monkeypatch):

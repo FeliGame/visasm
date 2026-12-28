@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
+from ..perci.report import build_perci_report
 from ..perci.service import start_perci_job
 from .workspace import Workspace, text_option
 
@@ -30,6 +31,8 @@ _PERCI_CONTENT_TYPES = {
     "index.html": "text/html; charset=utf-8",
     "perci.css": "text/css; charset=utf-8",
     "perci.js": "text/javascript; charset=utf-8",
+    "report.css": "text/css; charset=utf-8",
+    "report.js": "text/javascript; charset=utf-8",
 }
 _WORKSPACE_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -114,6 +117,11 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             self.headers_for("text/html; charset=utf-8", len(data), policy=_PERCI_PAGE_POLICY)
             self.wfile.write(data)
             return
+        if route in ("perci-report", "perci-report/"):
+            data = (_PERCI_ASSETS / "report.html").read_bytes()
+            self.headers_for("text/html; charset=utf-8", len(data), policy=_PERCI_PAGE_POLICY)
+            self.wfile.write(data)
+            return
         if route.startswith("perci/") and route.rsplit("/", 1)[-1] in _PERCI_CONTENT_TYPES:
             name = route.rsplit("/", 1)[-1]
             data = (_PERCI_ASSETS / name).read_bytes()
@@ -147,6 +155,13 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 self.respond(job.source_heat())
             else:
                 raise FileNotFoundError("Profile heat data is not ready")
+        elif route.startswith("api/perci/jobs/") and route.endswith("/report"):
+            job = workspace.jobs.get(route.split("/")[-2])
+            if job is None or job.mode != "perci":
+                raise FileNotFoundError("Perci-Tuner run not found")
+            if job.returncode != 0 or job.cancelled:
+                raise FileNotFoundError("Perci-Tuner report is not ready")
+            self.respond(build_perci_report(job))
         elif route.startswith("api/perci/jobs/"):
             job = workspace.jobs.get(route.rsplit("/", 1)[-1])
             if job is None or job.mode != "perci":
