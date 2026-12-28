@@ -549,7 +549,7 @@ function stableHash(value) {
   return (hash >>> 0).toString(36);
 }
 
-function openPerciTab(reportTab, functions) {
+function openPerciTab(reportTab, functions, allDoubleError = null) {
   const reportId = reportTab.reportId || reportTab.id.replace(/^report:/, "");
   if (!reportId || !functions.length) return;
   const fingerprint = stableHash(functions.slice().sort().join("\u0000"));
@@ -565,6 +565,13 @@ function openPerciTab(reportTab, functions) {
     report_id: reportId,
     title: reportTab.title,
   });
+  if (
+    typeof allDoubleError === "number"
+    && Number.isFinite(allDoubleError)
+    && allDoubleError >= 0
+  ) {
+    params.set("all_double_error", String(allDoubleError));
+  }
   for (const name of functions) params.append("function", name);
   const frame = document.createElement("iframe");
   frame.className = "perci-frame";
@@ -939,7 +946,12 @@ window.addEventListener("message", (event) => {
       }, "*");
       return;
     }
-    openPerciTab(reportTab, functions);
+    const allDoubleError = typeof data.all_double_error === "number"
+      && Number.isFinite(data.all_double_error)
+      && data.all_double_error >= 0
+      ? data.all_double_error
+      : null;
+    openPerciTab(reportTab, functions, allDoubleError);
     return;
   }
 

@@ -345,10 +345,15 @@
     }
     hidePerciNotes();
     const reportId = location.pathname.split("/").filter(Boolean).pop() || "";
+    const allDouble = DATA.function_sensitivity?.all_double;
+    const allDoubleError = allDouble?.status === "OK"
+      ? finiteMetric(allDouble.relative_error)
+      : null;
     window.parent.postMessage({
       type: "visasm:perci-open",
       reportId,
       functions: [...perciSelected],
+      all_double_error: allDoubleError,
     }, "*");
   }
 

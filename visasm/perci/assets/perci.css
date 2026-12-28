@@ -197,6 +197,7 @@ select:focus {
 }
 input:disabled,
 select:disabled { opacity: .55; cursor: default; }
+#threshold { width: min(100%, 460px); }
 
 .function-chips {
   display: flex;
@@ -359,4 +360,5 @@ select:disabled { opacity: .55; cursor: default; }
   .perci-main { padding-inline: 10px; }
   .algorithm-group { grid-template-columns: repeat(2, minmax(90px, 1fr)); }
   .field-grid { grid-template-columns: 1fr; }
+  #threshold { font-size: 11px; }
 }

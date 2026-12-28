@@ -5,6 +5,10 @@ const params = new URLSearchParams(window.location.search);
 const reportId = params.get("report_id") || "";
 const profileTitle = params.get("title") || reportId || "Profile";
 const selectedFunctions = params.getAll("function").filter(Boolean);
+const allDoubleErrorText = params.get("all_double_error");
+const allDoubleError = allDoubleErrorText !== null && allDoubleErrorText !== ""
+  ? Number(allDoubleErrorText)
+  : NaN;
 const form = byId("perci-form");
 const threshold = byId("threshold");
 const repeat = byId("repeat");
@@ -152,6 +156,12 @@ function formatTimestamp(value) {
     `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+function formatSuggestedError(value) {
+  if (!Number.isFinite(value) || value < 0) return null;
+  if (value === 0) return "0";
+  return value.toExponential(2);
+}
+
 function setRunStatus(state, message = "", timestamp = null) {
   runStatus.className = "run-state" + (state ? " " + state : "");
   runStatus.hidden = !state;
@@ -281,6 +291,11 @@ function init() {
     chip.className = "function-chip";
     chip.textContent = name;
     chips.append(chip);
+  }
+  const suggestedError = formatSuggestedError(allDoubleError);
+  if (suggestedError !== null) {
+    threshold.placeholder =
+      `should be lower than all-double error: ${suggestedError}`;
   }
 
   const validContext = Boolean(reportId && selectedFunctions.length);
