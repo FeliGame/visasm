@@ -539,6 +539,13 @@ h2, p { margin: 0; }
   font: 12px/1.58 var(--mono);
 }
 .source-view > p { padding: 4px 14px; color: var(--muted); }
+.source-view > .source-profile-note {
+  margin: 0;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #f7f9fc;
+  color: var(--muted);
+}
 .source-line { display: flex; min-width: max-content; }
 .source-line span {
   flex: 0 0 50px;

@@ -9,6 +9,7 @@ from visasm.hotspots.engine import (
     HotspotOptions,
     analyze_function_hotspots,
     config_element_counts,
+    relative_error,
     set_config_precision,
     set_function_precision,
 )
@@ -68,6 +69,13 @@ def test_function_precision_transform_only_changes_one_function():
     assert variant["calls"]["bar"][0]["type"] == "cosl"
     assert config["local"]["foo"][0]["type"] == "double"
     assert config_element_counts(config) == (3, 2)
+
+
+def test_relative_error_uses_exact_hex_float_arithmetic():
+    baseline = "0x1.b706f469818e4efa92af8753f46dp+14"
+    variant = "0x1.b706f46980237p+14"
+
+    assert relative_error(variant, baseline) == 7.517285642770235e-13
 
 
 def test_attach_function_data_merges_bolt_heat_and_source_spans():

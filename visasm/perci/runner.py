@@ -348,13 +348,8 @@ def prepare_perci_commands(
     if not run_sh.is_file():
         raise ValueError(f"Perci-Tuner run.sh was not found: {run_sh}")
 
-    # Perci-Tuner's function filter uses substring matching for plain names.
-    # Keep it as a prefilter when safe, then filter config.json exactly below.
-    include_filter: list[str] = []
-    if all(not any(char in name for char in ",*?") for name in selected):
-        include_filter.append("-include-func=" + ",".join(selected))
-
     config_path = perci_dir / "config.json"
+    preprocess_config_path = perci_dir / "preprocess-config.json"
     runtime_flags = [
         "-mix-binop=" + ("true" if search.mix_binop else "false"),
     ]
@@ -366,7 +361,6 @@ def prepare_perci_commands(
     commands: list[list[str]] = [
         [
             "sh", str(run_sh), "print-config",
-            *include_filter,
             *runtime_flags,
             *perci_flags,
             *(str(source) for source in staged_sources),
@@ -374,6 +368,7 @@ def prepare_perci_commands(
         [
             sys.executable, "-m", "visasm.perci", "filter-config",
             "--config", str(config_path),
+            "--full-copy", str(preprocess_config_path),
             *(item for name in selected for item in ("--function", name)),
         ],
     ]
@@ -420,6 +415,8 @@ def prepare_perci_commands(
     commands.append(search_cmd)
 
     extra_env = {"PERCI_TUNER": str(perci_root)}
+    if algorithm in ("RDD", "RDD_fast"):
+        extra_env["VISASM_PREPROCESS_CONFIG"] = str(preprocess_config_path)
     if compiler:
         compiler_path = Path(compiler[0]).expanduser()
         if compiler_path.is_file():
@@ -437,6 +434,7 @@ def prepare_perci_commands(
             "functions": selected,
             "work_dir": str(perci_dir),
             "config": str(config_path),
+            "preprocess_config": str(preprocess_config_path),
             "search_options": {
                 "threshold": search.threshold,
                 "repeat": search.repeat,
@@ -453,11 +451,18 @@ def prepare_perci_commands(
     )
 
 
-def filter_config(config_path: Path, functions: Iterable[str]) -> dict:
+def filter_config(
+    config_path: Path,
+    functions: Iterable[str],
+    full_copy: Optional[Path] = None,
+) -> dict:
     if not config_path.is_file():
         raise ValueError(f"Perci-Tuner did not generate {config_path}")
     wanted = {normalize_function_name(name) for name in functions if name}
     data = json.loads(config_path.read_text(encoding="utf-8"))
+    if full_copy is not None:
+        full_copy.parent.mkdir(parents=True, exist_ok=True)
+        full_copy.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
     for section in ("local", "calls"):
         entries = data.get(section)
         if isinstance(entries, dict):
@@ -481,10 +486,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     filter_parser = subparsers.add_parser("filter-config")
     filter_parser.add_argument("--config", required=True)
+    filter_parser.add_argument("--full-copy")
     filter_parser.add_argument("--function", action="append", required=True)
     args = parser.parse_args(argv)
     if args.command == "filter-config":
-        filter_config(Path(args.config), args.function)
+        filter_config(
+            Path(args.config),
+            args.function,
+            Path(args.full_copy) if args.full_copy else None,
+        )
     return 0
 
 

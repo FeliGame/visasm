@@ -6,7 +6,7 @@ const workspace = document.querySelector(".workspace");
 const runButtons = document.querySelectorAll(".run-actions button[type=submit]");
 const narrow = window.matchMedia("(max-width: 700px)");
 const CXX_SOURCE_RE = /\.(cc|cpp|cxx|c\+\+|C)$/;
-const DEFAULT_COMPILE_FLAGS = "-O2 -g -Wl,-q -lm";
+const DEFAULT_COMPILE_FLAGS = "-O2 -fno-jump-tables -g -Wl,-q -lm";
 const reportDate = new Intl.DateTimeFormat(undefined, {
   year: "numeric", month: "2-digit", day: "2-digit",
   hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
@@ -20,6 +20,7 @@ let activeTabId = null;
 let folder = ".", parent = null;
 let preview = null, previewRequest = 0, browseRequest = 0;
 const heatByFile = new Map();
+const profileByFile = new Map();
 let sourceAvailable = true;
 let consoleView = "terminal";
 
@@ -336,9 +337,11 @@ function syncSourceTabStatuses(render = true) {
   for (const tab of editorTabs.values()) {
     if (tab.kind !== "source") continue;
     const heat = heatByFile.get(tab.source.path) ?? null;
+    const profile = profileByFile.get(tab.source.path) ?? null;
     const working = workingPaths.has(tab.source.path);
-    if (tab.heat !== heat || tab.working !== working) {
+    if (tab.heat !== heat || tab.profile !== profile || tab.working !== working) {
       tab.heat = heat;
+      tab.profile = profile;
       tab.working = working;
       changed = true;
     }
@@ -388,17 +391,22 @@ function renderEditorTabs() {
     });
 
     const children = [label];
-    if (tab.kind === "source" && tab.heat) {
-      if (tab.heat.recordedAt) {
+    if (tab.kind === "source" && (tab.heat || tab.profile)) {
+      const recordedAt = tab.heat?.recordedAt || tab.profile?.recordedAt;
+      if (recordedAt) {
         const recorded = document.createElement("span");
         recorded.className = "editor-tab-heat-time";
-        recorded.textContent = formatRecordTime(tab.heat.recordedAt);
-        recorded.title = `Source heatmap recorded ${reportDate.format(new Date(tab.heat.recordedAt))}`;
+        recorded.textContent = formatRecordTime(recordedAt);
+        recorded.title = tab.heat
+          ? `Source heatmap recorded ${reportDate.format(new Date(recordedAt))}`
+          : `Profile completed ${reportDate.format(new Date(recordedAt))}`;
         children.push(recorded);
       }
       const success = document.createElement("span");
       success.className = "editor-tab-status success";
-      success.title = "Source heatmap ready";
+      success.title = tab.heat
+        ? "Source heatmap ready"
+        : "Profile completed · no BOLT source-line counts matched";
       success.setAttribute("aria-label", success.title);
       children.push(success);
     }
@@ -421,6 +429,13 @@ function renderSourceContent(tab) {
   const view = byId("source-view");
   const { fileKind, text, truncated } = tab.source;
   const fragment = document.createDocumentFragment();
+  if (tab.profile && !tab.heat) {
+    const note = document.createElement("p");
+    note.className = "source-profile-note";
+    note.textContent =
+      "Profile completed, but BOLT did not produce source-line execution counts for this file.";
+    fragment.append(note);
+  }
   if (fileKind === "elf" || text === null) {
     const label = document.createElement("p");
     label.textContent = fileKind === "elf" ? "ELF executable" : "Binary file";
@@ -754,6 +769,7 @@ async function showFile(entry, reveal = true) {
         scrollTop: 0,
         scrollLeft: 0,
         heat: null,
+        profile: null,
         working: false,
       };
       editorTabs.set(id, tab);
@@ -866,13 +882,16 @@ function appendRunOutput(text) {
   output.scrollTop = output.scrollHeight;
 }
 
-async function loadProfileHeat(jobId, recordedAt) {
+async function loadProfileHeat(jobId, recordedAt, sourcePaths = []) {
   try {
     const data = await request("api/heat/" + jobId);
     const stamp = recordedAt || new Date().toISOString();
     const stampMs = Date.parse(stamp);
+    const selectedSources = new Set(sourcePaths);
+    let matchedSourceHeat = false;
     for (const [path, counts] of Object.entries(data.files || {})) {
       if (!counts || typeof counts !== "object" || !Object.keys(counts).length) continue;
+      if (selectedSources.has(path)) matchedSourceHeat = true;
       const existing = heatByFile.get(path);
       if (existing && Number.isFinite(stampMs) && Date.parse(existing.recordedAt) > stampMs) continue;
       heatByFile.set(path, {
@@ -882,8 +901,18 @@ async function loadProfileHeat(jobId, recordedAt) {
         recordedAt: stamp,
       });
     }
+    for (const path of sourcePaths) {
+      const existing = profileByFile.get(path);
+      if (existing && Number.isFinite(stampMs) && Date.parse(existing.recordedAt) > stampMs) continue;
+      profileByFile.set(path, { recordedAt: stamp });
+    }
     syncSourceTabStatuses();
-    paintSourceHeat();
+    const tab = activeTab();
+    if (tab?.kind === "source") renderSourceContent(tab);
+    else paintSourceHeat();
+    if (sourcePaths.length && !matchedSourceHeat) {
+      status("Profile completed · no BOLT source-line counts matched");
+    }
   } catch (error) {
     status(error.message, true);
   }
@@ -901,7 +930,7 @@ async function monitorRun(run) {
     jobs.delete("profile");
     if (result.state === "complete") {
       const tab = openReportTab(run, result);
-      loadProfileHeat(run.id, result.updated_at);
+      loadProfileHeat(run.id, result.updated_at, run.sourcePaths || []);
       if (activeTabId === run.startedAtTab) activateTab(tab.id);
       else renderEditorTabs();
       if (!byId("job-status").classList.contains("error")) showRunningJobs();

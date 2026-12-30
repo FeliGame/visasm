@@ -378,7 +378,9 @@ class Workspace:
                 compiler, flags = split_compiler_command(compiler_command)
             else:
                 compiler = shlex.split(text_option(options, "compiler").strip() or default_compiler)
-                flags = shlex.split(text_option(options, "flags", "-O2 -g -Wl,-q -lm"))
+                flags = shlex.split(
+                    text_option(options, "flags", "-O2 -fno-jump-tables -g -Wl,-q -lm")
+                )
             if not compiler:
                 raise ValueError("Select a compiler")
 

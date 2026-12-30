@@ -16,8 +16,10 @@ Profile 功能需要 `llvm-bolt`、保留重定位信息的原始 ELF，以及�
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e .
-clang -O2 -g -Wl,-q -o demo tests/fixtures/demo.c
+clang -O2 -fno-jump-tables -g -Wl,-q -o demo tests/fixtures/demo.c
 ```
+
+默认 Compiler command 包含 `-fno-jump-tables`：Clang 17 生成的跳转表会被 LLVM 17 BOLT识别为 multi-entry CFG，导致用户函数没有 `.fdata` 计数；禁用跳转表后，LLVM 17 BOLT 可以正常恢复源码行热度。
 
 ## Web前端
 
@@ -90,6 +92,8 @@ visasm hotspots source.c --compile-flag=-O2 --compile-flag=-lm \
 ## Perci-Tuner 集成
 
 `visasm serve` 的 Profile 报告 **Overview** 支持勾选多个函数。点击 **Run Perci-Tuner** 会打开独立的 Perci-Tuner 标签页；页面以单选形式提供 `PEDD`、`DD`、`HIDD`、`RDD`、`RDD_fast`，并展开误差阈值、重复次数、超时、计时模式、搜索精度范围及高级开关。误差阈值为必填项，点击 Perci-Tuner 页标题栏右侧的 **Search** 后实时执行；搜索状态和完成时间显示在同一标题栏，日志输出到底部 **Run output**。完成后会自动打开结果标签页，以搜索轨迹、配置代际图、最佳配置和评估明细表呈现过程与结果，并结合源码展示 PEDD 剪枝、RDD 预处理散点图/缓存状态和 HIDD 分区信息。
+
+`RDD` 与 `RDD_fast` 的单元素预处理和 all-double 参考始终基于完整 `PrintConfigPass` 源码配置，不受 Overview 中勾选函数或 `-search-range` 限制，因此其 all-double 误差与 Profile 的全源 all-double 基线一致。勾选函数和搜索精度范围只约束后续 DD 搜索空间，以及从全源预处理顺序中截取哪些元素参与搜索。
 
 默认从 `~/perci-tuner` 查找 Perci-Tuner，也可用 `PERCI_TUNER` 指向已有目录。HIDD 会自动执行 HiFPTuner 预处理；Perci-Tuner 相关后端和页面资源位于 `visasm/perci/`。
 

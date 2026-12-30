@@ -91,8 +91,9 @@ function validateForm() {
 
 function notifyControls() {
   const ready = !running && validateForm();
+  const hasContext = Boolean(reportId && selectedFunctions.length);
   const algorithm = currentAlgorithm();
-  searchButton.disabled = !ready;
+  searchButton.disabled = running || !hasContext;
   searchButton.classList.toggle("running", running);
   searchButton.setAttribute("aria-busy", String(running));
   searchButtonLabel.textContent = running ? "Searching" : "Search";
@@ -100,7 +101,7 @@ function notifyControls() {
     ? `Perci-Tuner ${algorithm || "search"} is running`
     : ready
       ? "Start Perci-Tuner search"
-      : "Enter a valid required error threshold before searching";
+      : "Complete the required search fields before searching";
   searchButton.setAttribute("aria-label", searchButton.title);
 }
 

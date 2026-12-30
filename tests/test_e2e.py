@@ -156,10 +156,11 @@ def test_workspace_compiles_source_and_runs_profile(tmp_path):
     job = workspace.start({
         "mode": "profile",
         "inputs": ["include/example.h", source.name],
-        "compiler_command": f"{_clang()} -O2 -g -Wl,-q -lm",
+        "compiler_command": "",
         "arguments": "20",
     })
     try:
+        assert "-fno-jump-tables" in job.commands[0]
         job.worker.join(timeout=15)
         result = job.poll(0)
         assert result["state"] == "complete", result["output"]

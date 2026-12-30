@@ -13,6 +13,11 @@ from typing import Optional
 
 _PRECISION_KEYS = ("fp16", "float", "double", "long_double")
 _ERROR_MARKERS = ("ERROR", "TIMEOUT", "SKIP", "NAN")
+_MATH_BASES = {
+    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+    "exp", "log", "exp2", "log2", "log10", "sqrt", "cbrt", "pow", "hypot",
+    "fabs", "round", "fmod", "atan2", "erf", "tgamma",
+}
 
 
 def _number(value: object) -> Optional[float]:
@@ -73,6 +78,8 @@ def _descriptor(
     work_dir: Path,
 ) -> Optional[dict]:
     precision = _precision_name(item.get("type"))
+    if precision is None and section == "calls":
+        precision = _math_precision(item.get("type"))
     if not precision:
         return None
     raw_name = str(item.get("name") or item.get("type") or "").strip()
@@ -193,6 +200,21 @@ def _precision_name(type_name: object) -> Optional[str]:
     if text.startswith("float"):
         return "float"
     return None
+
+
+def _math_precision(function_name: object) -> Optional[str]:
+    name = str(function_name or "").strip()
+    base = name
+    precision = "double"
+    if name.endswith("l") and name[:-1] in _MATH_BASES:
+        base = name[:-1]
+        precision = "long_double"
+    elif name.endswith("f") and name[:-1] in _MATH_BASES:
+        base = name[:-1]
+        precision = "float"
+    if base not in _MATH_BASES:
+        return None
+    return precision
 
 
 def _precision_counts(base: dict[str, str], changes: list[dict]) -> dict[str, int]:
@@ -637,9 +659,19 @@ def build_perci_report(job) -> dict:
         baseline_path = Path(metadata.get("config") or (work_dir / "config.json"))
     baseline_config = _read_json(baseline_path)
     descriptors = _config_elements(baseline_config, work_dir)
+    preprocess_config_path = Path(
+        metadata.get("preprocess_config")
+        or (work_dir / "preprocess-config.json")
+    )
+    strategy_descriptors = _config_elements(
+        _read_json(preprocess_config_path),
+        work_dir,
+    )
+    strategy_descriptors.update(descriptors)
     base_elements = {
         key: descriptor["precision"]
         for key, descriptor in descriptors.items()
+        if descriptor.get("kind") != "calls" and descriptor.get("precision")
     }
 
     runs: list[dict] = []
@@ -712,7 +744,7 @@ def build_perci_report(job) -> dict:
         )
     algorithm = metadata.get("algorithm") or ""
     strategy = _build_strategy(
-        algorithm, work_dir, descriptors, log_text, search_options
+        algorithm, work_dir, strategy_descriptors, log_text, search_options
     )
 
     return {

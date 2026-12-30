@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from visasm.perci.runner import (
+    filter_config,
     normalize_algorithm,
     normalize_function_name,
     normalize_search_options,
@@ -196,11 +197,17 @@ def test_prepare_perci_commands(tmp_path, algorithm, expected):
     assert prepared.cwd == tmp_path / "job" / "perci"
     assert prepared.extra_env["PERCI_TUNER"] == str(perci_root)
     assert prepared.metadata["config"].endswith("/perci/config.json")
+    assert prepared.metadata["preprocess_config"].endswith(
+        "/perci/preprocess-config.json"
+    )
     assert prepared.commands[0][2] == "print-config"
-    assert "-include-func=foo" in prepared.commands[0]
+    assert not any(
+        item.startswith("-include-func=") for item in prepared.commands[0]
+    )
     assert "-O2" in prepared.commands[0] and "-lm" in prepared.commands[0]
     assert "-g" not in prepared.commands[0] and "-Wl,-q" not in prepared.commands[0]
     assert prepared.commands[1][1:4] == ["-m", "visasm.perci", "filter-config"]
+    assert "--full-copy" in prepared.commands[1]
 
     search = prepared.commands[-1]
     assert search[:3] == ["sh", str(perci_root / "scripts/run.sh"), "search-optimize"]
@@ -225,6 +232,35 @@ def test_prepare_perci_commands(tmp_path, algorithm, expected):
         assert any(arg.startswith("-partition=") for arg in search)
     else:
         assert len(prepared.commands) == 3
+
+
+def test_filter_config_preserves_full_source_copy(tmp_path):
+    config = {
+        "global": [{"name": "seed", "type": "long double"}],
+        "local": {
+            "selected": [{"name": "a", "type": "long double"}],
+            "other": [{"name": "b", "type": "double"}],
+        },
+        "structs": {
+            "State": [{"member_index": 0, "type": "long double"}],
+        },
+        "calls": {
+            "selected": [{"type": "sqrtl"}],
+            "other": [{"type": "cosl"}],
+        },
+    }
+    config_path = tmp_path / "config.json"
+    full_copy = tmp_path / "preprocess-config.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    filtered = filter_config(config_path, ["selected"], full_copy)
+
+    assert json.loads(full_copy.read_text(encoding="utf-8")) == config
+    assert json.loads(config_path.read_text(encoding="utf-8")) == filtered
+    assert filtered["local"] == {"selected": config["local"]["selected"]}
+    assert filtered["calls"] == {"selected": config["calls"]["selected"]}
+    assert filtered["global"] == config["global"]
+    assert filtered["structs"] == config["structs"]
 
 
 def test_prepare_perci_commands_applies_search_controls(tmp_path):
@@ -277,6 +313,9 @@ def test_prepare_perci_commands_applies_search_controls(tmp_path):
     ):
         assert flag in search
     assert prepared.metadata["search_options"]["threshold"] == 1e-17
+    assert prepared.extra_env["VISASM_PREPROCESS_CONFIG"].endswith(
+        "/perci/preprocess-config.json"
+    )
 
 
 def test_build_perci_report_parses_history_and_precision_counts(tmp_path):
@@ -489,6 +528,60 @@ def test_reordered_strategies_report_order_measurements_and_source(tmp_path):
     assert strategy["items"][0]["original_rank"] == 2
     assert strategy["items"][0]["relative_error"] == 1e-8
     assert strategy["items"][0]["source"]["file"] == "demo.c"
+
+
+def test_rdd_strategy_uses_full_source_preprocess_descriptors(tmp_path):
+    job, work_dir = _minimal_report_job(tmp_path, "RDD", "")
+    preprocess_config = {
+        "global": [],
+        "local": {
+            "kernel": [
+                {
+                    "type": "long double", "name": "s",
+                    "file": "sources/demo.c", "line": 2, "column": 5,
+                },
+            ],
+            "other": [
+                {
+                    "type": "long double", "name": "u",
+                    "file": "sources/demo.c", "line": 2, "column": 5,
+                },
+            ],
+        },
+        "structs": {},
+        "calls": {
+            "other": [{
+                "type": "sqrtl",
+                "file": "sources/demo.c", "line": 2, "column": 5,
+            }],
+        },
+    }
+    (work_dir / "preprocess-config.json").write_text(
+        json.dumps(preprocess_config),
+        encoding="utf-8",
+    )
+    (work_dir / "reordered_dd_preprocess.json").write_text(json.dumps({
+        "original_order": [
+            "local.kernel.0", "local.other.0", "calls.other.0",
+        ],
+        "measurements": {
+            "local.other.0": {"relative_error": 1e-8, "speedup": 0.2},
+            "local.kernel.0": {"relative_error": 2e-8, "speedup": 0.1},
+            "calls.other.0": {"relative_error": 3e-8, "speedup": 0.3},
+        },
+        "reference": {
+            "all_double": {"relative_error": 1e-5, "speedup": 2.0},
+        },
+    }))
+
+    strategy = build_perci_report(job)["strategy"]
+
+    assert [item["display_label"] for item in strategy["items"]] == [
+        "[other.u]", "[kernel.s]", "[other.sqrtl]",
+    ]
+    assert strategy["items"][0]["source"]["file"] == "demo.c"
+    assert strategy["items"][2]["source"]["file"] == "demo.c"
+    assert strategy["reference"]["all_double"]["relative_error"] == 1e-5
 
 
 def test_hidd_strategy_reports_partition_levels_and_topological_order(tmp_path):

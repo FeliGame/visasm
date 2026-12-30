@@ -27,6 +27,7 @@ import subprocess
 import time
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -526,19 +527,43 @@ def decimal_output_value(value: str) -> Decimal:
     return sign * Decimal(mantissa) * (Decimal(2) ** exponent)
 
 
+def _exact_output_value(value: str) -> Fraction:
+    """Parse a program result into an exact rational value."""
+    text = value.strip().rstrip("lL")
+    if not text.lower().startswith(("0x", "-0x", "+0x")):
+        return Fraction(Decimal(text))
+    sign = Fraction(-1 if text.startswith("-") else 1)
+    if text.startswith(("-", "+")):
+        text = text[1:]
+    mantissa_text, separator, exponent_text = text.lower().partition("p")
+    mantissa_text = mantissa_text[2:]
+    if "." in mantissa_text:
+        integer_text, fraction_text = mantissa_text.split(".", 1)
+    else:
+        integer_text, fraction_text = mantissa_text, ""
+    mantissa = int((integer_text or "0") + fraction_text, 16)
+    exponent = int(exponent_text) if separator else 0
+    exponent -= 4 * len(fraction_text)
+    return sign * Fraction(mantissa, 1) * (Fraction(2, 1) ** exponent)
+
+
 def relative_error(new_result: str, baseline_result: str) -> float:
     new_result = _normalize_result(new_result)
     baseline_result = _normalize_result(baseline_result)
     if new_result in {"nan", "inf", "-inf"} or baseline_result in {"nan", "inf", "-inf"}:
         return math.nan if "nan" in (new_result, baseline_result) else math.inf
     try:
-        new_value = decimal_output_value(new_result)
-        base_value = decimal_output_value(baseline_result)
-    except (ValueError, InvalidOperation, OverflowError):
+        new_value = _exact_output_value(new_result)
+        base_value = _exact_output_value(baseline_result)
+        if base_value == 0:
+            result = abs(new_value)
+        else:
+            result = abs((new_value - base_value) / base_value)
+        return float(result)
+    except OverflowError:
+        return math.inf
+    except (ValueError, InvalidOperation, ZeroDivisionError):
         return math.nan
-    if base_value == 0:
-        return float(abs(new_value))
-    return float(abs((new_value - base_value) / base_value))
 
 
 def _measure(
